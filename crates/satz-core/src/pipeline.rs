@@ -3099,6 +3099,8 @@ pub struct Contribution {
     pub line: usize,
     /// the entries, as the contributing pack wrote them, resolved
     pub values: Vec<String>,
+    /// the same entries as values, for a reader that looks one up by its key
+    pub entries: Vec<serde_yaml::Value>,
     /// whether they reached the param
     pub applied: bool,
 }
@@ -3318,6 +3320,7 @@ fn contribution_seed(
                 ),
             );
         }
+        let contributed = entries.clone();
         let applied = match base {
             None => false,
             Some(serde_yaml::Value::Sequence(mut list)) => {
@@ -3340,7 +3343,7 @@ fn contribution_seed(
                 )
             }
         };
-        records.push(Contribution { param: r.param, pack: r.pack, file: r.file, line: r.line, values, applied });
+        records.push(Contribution { param: r.param, pack: r.pack, file: r.file, line: r.line, values, entries: contributed, applied });
     }
     Ok((seed, records, inputs))
 }

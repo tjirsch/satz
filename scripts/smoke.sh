@@ -740,6 +740,35 @@ refused 'estate_account_user_group' delegations name=lake estate_account_user_gr
 refused 'is named by its `name`' delegated_projects delegation=billing
 refused 'google_service_account.deploy_ghost' delegated_projects name=orphan delegation=ghost
 
+step "set-entry and remove-entry: one entry the estate binds changed or removed, the estate kept only when it transpiles"
+se() { "$satz" --config "$ex" set-entry "$PWD/tmp/ae-org.satz" "$@"; }
+se delegated_projects name=billing-reports apis=run.googleapis.com --unset budgets > tmp/se.txt 2>&1 || fail "set-entry could not change a project:\n$(cat tmp/se.txt)"
+grep -q 'changed `billing-reports` of `delegated_projects`' tmp/se.txt && grep -q '{ name = "billing-reports" delegation = "billing" apis = \["run.googleapis.com"\] }' tmp/ae-org.satz || fail "the project's entry was not changed in place:\n$(cat tmp/se.txt)\n$(grep -n delegated_projects tmp/ae-org.satz)"
+se delegated_projects name=billing-reports --rename billing-data --format json > tmp/se.json 2>/dev/null || fail "set-entry could not rename a project"
+python3 - tmp/se.json <<'PY2' || fail "set-entry --format json does not carry the rename:\n$(cat tmp/se.json)"
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert (r["key"], r["previous_key"], r["entries"]) == ("billing-data", "billing-reports", 4), r
+PY2
+"$satz" --config "$ex" remove-entry "$PWD/tmp/ae-org.satz" delegated_projects billing-data > tmp/se.txt 2>&1 || fail "remove-entry could not remove a project:\n$(cat tmp/se.txt)"
+grep -q 'removed `billing-data` from `delegated_projects`' tmp/se.txt && ! grep -q 'billing-data' tmp/ae-org.satz || fail "the project's entry is still in the estate:\n$(cat tmp/se.txt)"
+"$satz" --config "$ex" transpile "$PWD/tmp/ae-org.satz" --output "$PWD/tmp/pw/hcl" --check > tmp/se-check.txt 2>&1 || fail "the estate with the changed entries does not transpile:\n$(cat tmp/se-check.txt)"
+cp tmp/ae-org.satz tmp/ae-before.satz
+refused_change() { # <what the refusal says> <command> <args…>
+  local says="$1"; shift
+  "$satz" --config "$ex" "$1" "$PWD/tmp/ae-org.satz" "${@:2}" > tmp/se-bad.txt 2>&1 && fail "$1 accepted: $*"
+  grep -q "$says" tmp/se-bad.txt || fail "the refusal of [$*] does not say [$says]:\n$(cat tmp/se-bad.txt)"
+  cmp -s tmp/ae-org.satz tmp/ae-before.satz || fail "a refused change changed the estate: $*"
+}
+refused_change 'holds no entry `ghost`' set-entry delegated_projects name=ghost budgets=true
+refused_change '`labels` is no field of an entry of `delegations`' set-entry delegations name=billing labels=y
+refused_change 'estate_account_user_group' set-entry delegations name=billing estate_account_user_group=not-an-address
+refused_change 'holds an entry `shop` already' set-entry delegations name=billing --rename shop
+refused_change '`--rename <new name>` changes it' set-entry delegations name=billing --unset name
+refused_change 'google_service_account.deploy_ghost' set-entry delegated_projects name=payments delegation=ghost
+refused_change 'holds no entry `ghost`' remove-entry delegations ghost
+refused_change 'google_service_account.deploy_shop' remove-entry delegations shop
+
 step "delegated budgets: the role on the project that asked, the budget pack in the workload estate, and what a pack needs (ADR 0091, ADR 0093)"
 python3 - "$ex/satz/C0example.satz" tmp/bud-org.satz <<'PY2'
 import sys
@@ -2958,7 +2987,7 @@ assert set(tools) == {"satz_require", "satz_check_presets", "satz_questions", "s
                       "satz_whoami", "satz_open", "satz_estates", "satz_scan_checkov",
                       "satz_remediation_items", "satz_remediation_annotate", "satz_adopt", "satz_get_presets",
                       "satz_update_prerequisites", "satz_merge_presets", "satz_restrict", "satz_review_preset", "satz_fmt",
-                      "satz_presets", "satz_add_preset", "satz_add_entry", "satz_remove_preset", "satz_check_consumer",
+                      "satz_presets", "satz_add_preset", "satz_add_entry", "satz_set_entry", "satz_remove_entry", "satz_remove_preset", "satz_check_consumer",
                       "satz_packs", "satz_get_pack", "satz_update_pack", "satz_detach_pack", "satz_review_pack",
                       "satz_pack_sources", "satz_publish_pack"}, sorted(tools)
 
@@ -2985,7 +3014,7 @@ for name in ("satz_require", "satz_questions", "satz_interview", "satz_triage", 
              "satz_transpile_check", "satz_transpile", "satz_report_compliance",
              "satz_whoami", "satz_scan_checkov", "satz_remediation_items", "satz_remediation_annotate",
              "satz_adopt", "satz_get_presets", "satz_update_prerequisites", "satz_merge_presets",
-             "satz_presets", "satz_add_preset", "satz_add_entry", "satz_remove_preset", "satz_check_consumer"):
+             "satz_presets", "satz_add_preset", "satz_add_entry", "satz_set_entry", "satz_remove_entry", "satz_remove_preset", "satz_check_consumer"):
     assert tools[name].get("outputSchema"), f"{name} publishes no output schema"
     ann = tools[name].get("annotations") or {}
     assert "readOnlyHint" in ann, f"{name} carries no annotations: {ann}"
@@ -2998,6 +3027,8 @@ consumer = msgs[19]["result"]["structuredContent"]
 assert consumer["resources"] == 2, consumer
 assert [(f["kind"], f["file"].endswith("consumer/main.tf"), f["line"]) for f in consumer["findings"]] == [("consumer", True, 16)], consumer
 assert tools["satz_add_preset"]["annotations"]["readOnlyHint"] is False
+for name in ("satz_set_entry", "satz_remove_entry"):
+    assert tools[name]["annotations"]["destructiveHint"] is True, tools[name]["annotations"]
 
 # the role gap an agent asks about: the smoke estate grants what it writes, and the
 # answer names the service account it judged

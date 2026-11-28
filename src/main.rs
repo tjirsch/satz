@@ -146,7 +146,7 @@ pub(crate) struct Cli {
 /// way round — fails `command_groups_cover_the_cli`, so the help cannot drift
 /// away from the binary the way a hand-kept list would.
 const COMMAND_GROUPS: &[(&str, &[&str])] = &[
-    ("Estate", &["init", "bootstrap", "transpile", "import", "adopt", "update-prerequisites", "presets", "add-preset", "remove-preset", "add-entry", "interfaces", "check-request", "copy-interfaces"]),
+    ("Estate", &["init", "bootstrap", "transpile", "import", "adopt", "update-prerequisites", "presets", "add-preset", "remove-preset", "add-entry", "set-entry", "remove-entry", "interfaces", "check-request", "copy-interfaces"]),
     ("HCL", &["hcl-init", "plan", "apply", "migrate", "scan-plan", "generate-migration", "run-actions", "check-consumer"]),
     ("Presets", &["get-presets", "merge-presets", "check-presets", "doc-presets", "preset-graph", "review-preset"]),
     ("Workload packs", &["packs", "get-pack", "update-pack", "detach-pack", "publish-pack", "pack-source", "review-pack"]),
@@ -810,6 +810,46 @@ pub(crate) enum Commands {
         /// The entry's fields, each `<field>=<value>`; a list's values are separated by commas
         #[arg(required = true, value_name = "FIELD=VALUE")]
         fields: Vec<String>,
+        /// Output format
+        #[arg(long, value_parser = crate::out::formats(&[OutFormat::Text, OutFormat::Json]), default_value = "text")]
+        format: OutFormat,
+    },
+    /// Change one entry of a list the estate binds in its own params: `satz set-entry <estate>
+    /// delegated_projects name=payments budgets=true`. The key field's pair names the entry; the
+    /// other pairs are its new values, `--unset` removes a field so it takes the declaration's
+    /// default, `--rename` changes the key. Checked against the declaration, written into the
+    /// estate's params, and the estate is transpiled and restored when it does not transpile.
+    SetEntry {
+        /// Estate file (.satz, inside yaml_dir if relative)
+        input: String,
+        /// The list param, as the pack's `entries` statement names it; a named use's list as the
+        /// estate binds it, `<name>.<list>`
+        list: String,
+        /// `<key field>=<key>` naming the entry, then the fields to change, each `<field>=<value>`;
+        /// a list's values are separated by commas
+        #[arg(required = true, value_name = "FIELD=VALUE")]
+        fields: Vec<String>,
+        /// A field to remove from the entry, which then takes the declaration's default; repeatable
+        #[arg(long, value_name = "FIELD")]
+        unset: Vec<String>,
+        /// The entry's new key; refused when the list holds an entry with that key
+        #[arg(long, value_name = "KEY")]
+        rename: Option<String>,
+        /// Output format
+        #[arg(long, value_parser = crate::out::formats(&[OutFormat::Text, OutFormat::Json]), default_value = "text")]
+        format: OutFormat,
+    },
+    /// Remove one entry from a list the estate binds in its own params: `satz remove-entry
+    /// <estate> delegated_projects payments`. The estate is transpiled and restored when it does
+    /// not transpile without the entry.
+    RemoveEntry {
+        /// Estate file (.satz, inside yaml_dir if relative)
+        input: String,
+        /// The list param, as the pack's `entries` statement names it; a named use's list as the
+        /// estate binds it, `<name>.<list>`
+        list: String,
+        /// The value of the entry's key field
+        key: String,
         /// Output format
         #[arg(long, value_parser = crate::out::formats(&[OutFormat::Text, OutFormat::Json]), default_value = "text")]
         format: OutFormat,
@@ -2333,6 +2373,25 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             match format {
                 OutFormat::Json => println!("{}", serde_json::to_string_pretty(&added)?),
                 _ => println!("added `{}` to `{}` in {} — {} entr{} now:\n  {}", added.key, added.list, added.estate, added.entries, if added.entries == 1 { "y" } else { "ies" }, added.entry),
+            }
+            Ok(())
+        }
+        Commands::SetEntry { input, list, fields, unset, rename, format } => {
+            let input_path = estate_path(PathBuf::from(&input), &runtime_config);
+            let pairs = fields.iter().map(|f| crate::entries::pair(f)).collect::<Result<Vec<_>, _>>()?;
+            let set = crate::entries::set(&input_path, &tool_config, &runtime_config, &list, &pairs, &unset, rename.as_deref()).map_err(|e| format!("set-entry {}: nothing changed.\n\n{}", list, e))?;
+            match format {
+                OutFormat::Json => println!("{}", serde_json::to_string_pretty(&set)?),
+                _ => println!("{}", crate::entries::render_set(&set)),
+            }
+            Ok(())
+        }
+        Commands::RemoveEntry { input, list, key, format } => {
+            let input_path = estate_path(PathBuf::from(&input), &runtime_config);
+            let removed = crate::entries::remove(&input_path, &tool_config, &runtime_config, &list, &key).map_err(|e| format!("remove-entry {}: nothing changed.\n\n{}", list, e))?;
+            match format {
+                OutFormat::Json => println!("{}", serde_json::to_string_pretty(&removed)?),
+                _ => println!("removed `{}` from `{}` in {} — {} entr{} now", removed.key, removed.list, removed.estate, removed.entries, if removed.entries == 1 { "y" } else { "ies" }),
             }
             Ok(())
         }
@@ -6193,6 +6252,8 @@ mod command_groups {
         ("check-consumer", Identity::NoGoogleApi),
         ("add-preset", Identity::NoGoogleApi),
         ("add-entry", Identity::NoGoogleApi),
+        ("set-entry", Identity::NoGoogleApi),
+        ("remove-entry", Identity::NoGoogleApi),
         ("remove-preset", Identity::NoGoogleApi),
         ("scan", Identity::NoGoogleApi),
         ("triage", Identity::NoGoogleApi),

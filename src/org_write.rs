@@ -82,6 +82,8 @@ pub(crate) fn of(command: &Commands, runtime: &ToolConfig) -> OrgWrite {
         | Commands::Interview { .. }
         | Commands::AddPreset { .. }
         | Commands::AddEntry { .. }
+        | Commands::SetEntry { .. }
+        | Commands::RemoveEntry { .. }
         | Commands::Interfaces { .. }
         | Commands::CheckRequest { .. }
         | Commands::CopyInterfaces { .. }
