@@ -1134,7 +1134,12 @@ use "presets/delegated-projects.satz" when use_delegated_projects
 `satz add-entry <estate> delegations name=payments estate_account_user_group=payments-owners@example.com`
 and `satz add-entry <estate> delegated_projects name=payments delegation=payments` write
 the two entries: each is checked against the pack's declaration and kept only when the
-estate transpiles.
+estate transpiles. `satz set-entry <estate> delegated_projects name=payments budgets=true`
+changes one field of an entry and leaves the others, `--unset <field>` gives a field back to the
+declaration's default, `--rename <key>` changes the key, and `satz remove-entry <estate>
+delegated_projects payments` removes the entry; both work on an entry the estate writes in its own
+params, are held to the same declaration and are kept only when the estate transpiles. A comment
+inside the changed entry is not kept.
 
 Per entry of `delegations` the base declares the delegation's infrastructure project
 `{customer_shortname}-deploy-payments`, inside it the estate account
@@ -1442,7 +1447,8 @@ workload's team's next edit
 
 A list param of a named use takes no request: it is the use's own, which the organization's
 estate binds as `<name>.<list>` — `satz add-entry <estate> reports.bucket_archives name=old`
-writes `reports.bucket_archives = [{ name = "old" }]` into its `params`. `satz check-request`
+writes `reports.bucket_archives = [{ name = "old" }]` into its `params`, and `satz set-entry` and
+`satz remove-entry` change and remove its entries by the same dotted name. `satz check-request`
 refuses a `contributes_<list>` that names it, naming the list as the estate binds it, and no
 interface's README offers it under *What you may request*.
 

@@ -2981,7 +2981,15 @@ place, so what the transpile would refuse once the file is vendored — an entry
 field the pack's `each` body reads — is refused before the pull request. `satz interfaces` reports the lists, and every interface's
 `README.md` says what may be requested and how. A list of a named use (§6.9) is the use's
 own: its `entries` statement holds the list the estate binds as `<name>.<list>`, `satz add-entry`
-adds to it by that name, and it takes no request.
+adds to it by that name, `satz set-entry` and `satz remove-entry` change and remove its entries
+by that name, and it takes no request.
+
+`satz set-entry` and `satz remove-entry` change one entry of a list the estate binds in its own
+`params { }`, named by its key, held to the same declaration as `satz add-entry`. An entry the list
+holds through a contribution is changed in the file that contributes it, and both commands refuse
+it naming that file. The entry is written again on one line with its fields in the declaration's
+order; a field not changed keeps its text, a comment inside the entry or after it on its line is
+not kept, and the rest of the file is left as it is.
 
 Refused: a list on a param no file declares or that is no list, two `entries`
 statements on one list, a `key` not among the `fields`, a field named twice, a pattern for a
@@ -3320,6 +3328,8 @@ against; it switches no pack on. It is read by `report-compliance` with no frame
 | `add-preset <estate>.satz <gate\|path> [--with-requirements] [--format text\|json]` | Satz | binds the gate true and makes the line active where the graph places it, with the packs that follow its gate; refused, naming them, while a pack it needs is off or one it excludes is on. The edited estate is transpiled and restored when it does not transpile |
 | `remove-preset <estate>.satz <gate\|path> [--cascade] [--format text\|json]` | Satz | binds the gate false and leaves the line; refused, naming them, while a pack that needs it is on (`--cascade` switches those off too) or while its line is not gated on its gate |
 | `add-entry <estate>.satz <list> <field>=<value>… [--format text\|json]` | Satz | adds one entry to a list a pack declares with `entries` (§6.17): every field declared, each value matching its field's pattern, the key not yet in the list; a list's values are comma-separated. The edited estate is transpiled and restored when it does not transpile |
+| `set-entry <estate>.satz <list> <key field>=<key> [<field>=<value>…] [--unset <field>]… [--rename <key>] [--format text\|json]` | Satz | changes one entry the estate binds in its own params: the named fields take their new values, `--unset` removes a field so it takes the declaration's default, `--rename` changes the key; the other fields keep their text, a comment inside the entry is not kept. Refused: a key the list does not hold, an undeclared field, a value or new key its pattern does not match, the key field unset, a new key the list holds, an entry a pack contributes (naming its file). The edited estate is transpiled and restored when it does not transpile |
+| `remove-entry <estate>.satz <list> <key> [--format text\|json]` | Satz | removes one entry the estate binds in its own params; refused for a key the list does not hold and an entry a pack contributes (naming its file). The edited estate is transpiled and restored when it does not transpile |
 | `update-prerequisites [<estate>.satz] [--report-only] [--format text\|json]` | Satz | what the estate's resource types oblige it to declare: the roles the estate account needs against what it grants, and the APIs each billed project must enable against what it declares there. Writes both into the estate; `--report-only` lists them instead. A workload estate's roles are listed as information for the organization's team, never checked or written |
 | `whoami [<estate>.satz]` | — | the account satz is signed in as and, with an estate, what that estate runs as — its estate account, impersonated by the signed-in person, in cloud mode; the signed-in person in local mode — with the live checks that decide whether the next call works |
 | `prowler <estate>.satz [--format text\|json]` | Evidence | prints the Prowler invocation this estate needs — scope, the frameworks its claims name, the OCSF output path — and never runs it |

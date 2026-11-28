@@ -214,7 +214,7 @@ acknowledged per use, `payments.<param> = true`, and a notice row's `param` is t
 `interface "project"` in the use `books` is `interfaces/outgoing/books-project/`, read as
 `"${{interface.books-project.<value>}}"` — its exports resolved inside the use; `satz interfaces` gives
 it `named`. A
-list param of its pack is the use's own: `satz_add_entry` takes `payments.<list>` as its `list`,
+list param of its pack is the use's own: `satz_add_entry`, `satz_set_entry` and `satz_remove_entry` take `payments.<list>` as their `list`,
 `satz interfaces` reports it dotted with `named`, and a `contributes_<list>` from another pack or a
 request file does not reach it — bind `payments.<list>` instead.
 `satz_presets` lists each named use as an `unmanaged` row with its `named`, `satz_packs` gives
@@ -420,6 +420,10 @@ account, state bucket and estate account user group — and
 (`presets/delegated-projects.satz`). `satz_add_entry` adds an entry to any list a pack
 declares with `entries` — `{ list, fields }`, checked against the declaration — or a
 reviewed pull request does; a request file is checked in the workload repository's pipeline.
+`satz_set_entry` changes an entry the estate writes in its own params — `{ list, fields, unset,
+rename }`, `fields` holding the key field that names the entry and the fields to change — and
+`satz_remove_entry` removes one — `{ list, key }`. An entry a pack contributes is changed in that
+pack's file, which the refusal names; edit no list param by hand when these tools reach it.
 
 
 ## Working through the MCP server

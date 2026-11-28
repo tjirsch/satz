@@ -168,6 +168,8 @@ pub(crate) const MCP_PARITY: &[(&str, Parity)] = &[
     ("check-consumer", Parity::Tools(&["satz_check_consumer"])),
     ("add-preset", Parity::Tools(&["satz_add_preset"])),
     ("add-entry", Parity::Tools(&["satz_add_entry"])),
+    ("set-entry", Parity::Tools(&["satz_set_entry"])),
+    ("remove-entry", Parity::Tools(&["satz_remove_entry"])),
     ("check-request", Parity::Off("a project's pipeline runs it on the pull request that vendors the file, before the estate's owner reviews it; the interface plane has no tools")),
     ("copy-interfaces", Parity::Off("it reads a second estate's repository, the organization's, which lies outside the estate a session opens, and writes into the workload repository's interfaces/incoming/; the interface plane has no tools")),
     ("interfaces", Parity::Off("satz-studio reads its json form through the CLI, and an agent reads the interface READMEs the transpile writes; the interface plane has no tools")),
@@ -807,6 +809,37 @@ pub(crate) struct AddEntryArgs {
     /// The entry's fields, each as text: `{"name": "payments", "delegation": "payments", "budgets": "true"}`;
     /// a list's values are separated by commas
     pub fields: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub(crate) struct SetEntryArgs {
+    /// Estate file, e.g. `C0example.satz`. Omit to use the open estate
+    #[serde(default)]
+    pub estate: Option<String>,
+    /// The list param, as the pack's `entries` statement names it: `delegations`, `delegated_projects`, …;
+    /// a named use's list as the estate binds it, `<name>.<list>`
+    pub list: String,
+    /// The key field naming the entry, then the fields to change, each as text:
+    /// `{"name": "payments", "budgets": "true"}`; a list's values are separated by commas
+    pub fields: std::collections::BTreeMap<String, String>,
+    /// Fields to remove from the entry, which then take the declaration's default
+    #[serde(default)]
+    pub unset: Vec<String>,
+    /// The entry's new key; refused when the list holds an entry with that key
+    #[serde(default)]
+    pub rename: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub(crate) struct RemoveEntryArgs {
+    /// Estate file, e.g. `C0example.satz`. Omit to use the open estate
+    #[serde(default)]
+    pub estate: Option<String>,
+    /// The list param, as the pack's `entries` statement names it; a named use's list as the
+    /// estate binds it, `<name>.<list>`
+    pub list: String,
+    /// The value of the entry's key field: `payments`
+    pub key: String,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -1795,6 +1828,65 @@ impl SatzMcp {
         match crate::entries::add(&estate, &open.tool, &open.runtime, &args.list, &pairs) {
             Ok(added) => Ok(Ok(Json(added))),
             Err(e) => Ok(Err(refused(format!("add-entry: {}", e)))),
+        }
+    }
+
+    #[tool(
+        name = "satz_set_entry",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<crate::entries::EntrySet>(),
+        description = "Change one entry of a list the estate binds in its own params, as `satz set-entry` does. \
+                       `fields` holds the key field naming the entry and the fields to change; `unset` removes \
+                       fields, which then take the declaration's default; `rename` changes the key. Checked \
+                       against the declaration — every field declared, each value matching its pattern, the key \
+                       field never unset, a new key not yet in the list — and written into the estate's params; \
+                       the fields not named keep their text, a comment inside the entry is not kept, and the \
+                       edited estate is transpiled and restored when it does not transpile. An entry a pack \
+                       contributes is refused, naming the file that contributes it. Needs 'write'.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn set_entry(
+        &self,
+        Parameters(args): Parameters<SetEntryArgs>,
+    ) -> Result<Result<Json<crate::entries::EntrySet>, CallToolResult>, McpError> {
+        const SERVES: Option<&str> = Some("set-entry");
+        if let Err(r) = self.permits(Group::Write, SERVES) {
+            return Ok(Err(r));
+        }
+        let (open, estate) = match self.target(args.estate.as_deref()) {
+            Ok(v) => v,
+            Err(r) => return Ok(Err(r)),
+        };
+        let pairs: Vec<(String, String)> = args.fields.into_iter().collect();
+        match crate::entries::set(&estate, &open.tool, &open.runtime, &args.list, &pairs, &args.unset, args.rename.as_deref()) {
+            Ok(set) => Ok(Ok(Json(set))),
+            Err(e) => Ok(Err(refused(format!("set-entry: {}", e)))),
+        }
+    }
+
+    #[tool(
+        name = "satz_remove_entry",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<crate::entries::EntryRemoved>(),
+        description = "Remove one entry, named by its key, from a list the estate binds in its own params, as \
+                       `satz remove-entry` does. The edited estate is transpiled and restored when it does not \
+                       transpile. An entry a pack contributes is refused, naming the file that contributes it. \
+                       Needs 'write'.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn remove_entry(
+        &self,
+        Parameters(args): Parameters<RemoveEntryArgs>,
+    ) -> Result<Result<Json<crate::entries::EntryRemoved>, CallToolResult>, McpError> {
+        const SERVES: Option<&str> = Some("remove-entry");
+        if let Err(r) = self.permits(Group::Write, SERVES) {
+            return Ok(Err(r));
+        }
+        let (open, estate) = match self.target(args.estate.as_deref()) {
+            Ok(v) => v,
+            Err(r) => return Ok(Err(r)),
+        };
+        match crate::entries::remove(&estate, &open.tool, &open.runtime, &args.list, &args.key) {
+            Ok(removed) => Ok(Ok(Json(removed))),
+            Err(e) => Ok(Err(refused(format!("remove-entry: {}", e)))),
         }
     }
 

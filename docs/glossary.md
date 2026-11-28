@@ -49,7 +49,7 @@ The spelling is American English.
 | **export** | | One published value of an interface, with a name (`project_id`). | `export "…" = …`; the interface folder's README |
 | **named read** | | Reading an export by the name of its interface folder: `${{interface.<folder>.<value>}}`. The short form `${{interface.<value>}}` is for what every used folder agrees on. | a workload estate |
 | **list param** | | A param whose value is a list of entries, declared by a preset or workload pack with the `entries` statement, which says what one entry looks like: `delegations`, `delegated_projects`. | `satz add-entry <estate> <list param> …`; satz-studio Estate → Interfaces |
-| **entry** | | One element of a list param: one delegation, one delegated resource. | `satz add-entry` |
+| **entry** | | One element of a list param: one delegation, one delegated resource. | `satz add-entry`, `satz set-entry`, `satz remove-entry` |
 | **request file** | | A small file in which a workload's team asks for entries of the organization's list params, written as `contributes_<list param> = [ … ]`; the organization's team checks it and adds it. | `satz check-request` |
 
 ## Packs
