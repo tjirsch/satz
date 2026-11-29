@@ -185,9 +185,9 @@ pub(crate) async fn base_access_token() -> Result<String, String> {
 }
 
 /// A token of the sign-in's OWN identity requesting `scopes` — a separate sign-in,
-/// so the one every command mints through keeps its cloud-platform scope. A user's sign-in
-/// carries the scopes chosen at sign-in whatever is requested here; a service account or
-/// an external account gets exactly these. For the one call satz makes outside
+/// so the one every command mints through keeps its cloud-platform scope. Every kind of
+/// sign-in gets exactly these, a user's among them: its token is narrowed to the scopes
+/// requested, of the ones chosen at sign-in. For the one call satz makes outside
 /// cloud-platform: assigning a Workspace admin role.
 pub(crate) async fn scoped_base_token(scopes: &[&str]) -> Result<String, String> {
     google_cloud_auth::credentials::Builder::default()

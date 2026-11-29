@@ -767,7 +767,7 @@ mod tests {
         // a valid zip with the five sheets — inspect the package, no reader crate needed
         let cursor = std::io::Cursor::new(bytes);
         let mut zip = zip::ZipArchive::new(cursor).expect("xlsx is a zip");
-        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().expect("an entry's name is text").to_string()).collect();
         for sheet in ["sheet1", "sheet2", "sheet3", "sheet4", "sheet5"] {
             assert!(names.iter().any(|n| n.ends_with(&format!("{}.xml", sheet))), "missing {}: {:?}", sheet, names);
         }

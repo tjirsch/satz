@@ -52,7 +52,10 @@ pub(crate) fn credential_info_offline() -> Option<CredentialInfo> {
 }
 
 /// The best available picture: the sign-in file first, then — only when the file
-/// carries no identity — ONE tokeninfo call on the token already in hand.
+/// carries no identity — the sign-in itself, asked the way [`resolve_adc_identity`]
+/// asks it. The working token of a user sign-in carries the cloud-platform scope alone,
+/// and Google's tokeninfo names an e-mail only for a token that carries the e-mail
+/// scope, so the token in hand may say nothing and the probe with that scope does.
 pub(crate) async fn credential_info(token: &str) -> CredentialInfo {
     let mut info = credential_info_offline().unwrap_or(CredentialInfo {
         email: None,
@@ -60,21 +63,8 @@ pub(crate) async fn credential_info(token: &str) -> CredentialInfo {
         quota_project: crate::org_policy::resolve_quota_project(),
     });
     if info.email.is_none() {
-        // The token goes in the form body rather than the query string so it
-        // cannot leak into proxy or CDN access logs.
         let client = reqwest::Client::new();
-        if let Ok(res) = client
-            .post("https://oauth2.googleapis.com/tokeninfo")
-            .form(&[("access_token", token)])
-            .send()
-            .await
-        {
-            if res.status().is_success() {
-                if let Ok(body) = res.json::<serde_json::Value>().await {
-                    info.email = email_from_identity_json(&body);
-                }
-            }
-        }
+        info.email = resolve_adc_identity(&client, token).await.map(|(email, _)| email);
     }
     info
 }
