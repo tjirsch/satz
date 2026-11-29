@@ -13,6 +13,43 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**Four forms that transpiled to something other than what was written are refused.** Each
+message names the file and the line; an estate that holds none of them transpiles to the
+same HCL code as before, and nothing a plan shows changes.
+
+- **One address under two parents.** A resource that lives where it is written — a folder, a
+  project, a resource declared inside one — and stands under two different folders or projects
+  with one label (`google_folder { shared { … } }` inside both `alpha` and `beta`) was written
+  once, under the first, and the second was left out. It is now refused: `… is declared twice in
+  this file under different parents`, or across files `<type>.<label>: declared under 2 different
+  parents` naming every site. Give each its own label (`alpha_shared`, `beta_shared`); the cloud
+  name (`display_name`, `name`) stays what it is. Keep the label on the declaration `main.tf`
+  held — the one whose parent the written resource names — and rename the other: the plan then
+  shows the renamed one as a resource to add, the one that was left out, and nothing else. The
+  same declaration under the same node, in one file or in two, folds as before.
+- **A folder's `parent` that is not text.** `parent = 123456789012` was written as the
+  organization. It is refused: `` `parent` is text, got the number … ``. Write the id in its own
+  form, in quotes — `parent = "folders/123456789012"` or `"organizations/123456789012"` — or the
+  reference `google_folder.<label>.name`.
+- **An `"import-id"` that is not text.** `"import-id" = 123456789012` wrote no `import` block, so
+  the resource was planned as new. It is refused on a folder, a project, a project's service, a
+  group, a group's member and every other resource: `` `"import-id"` is text, got … ``. Write it
+  in quotes, in the form the resource type imports under (`"import-id" = "folders/123456789012"`).
+- **A file nested more than 256 levels deep.** Lists and blocks nested without bound ended the
+  process. They are refused at the line that goes too deep: `lists and blocks nested more than
+  256 deep`. No file a provider's schema describes comes near it; a file that does is missing a
+  `]` or a `}`.
+
+Two forms that were written wrong are now written right, and need no edit. An integer above
+9223372036854775807 as an attribute's value was left out — on a folder's `display_name` the
+label was written in its place — and is written digit for digit. A string with a line break —
+a `"""` param — read into a string that also holds `${…}`, and every such param in
+`terraform.tfvars`, was written with the raw line break between the quotes, which `tofu`
+refuses; the break is written `\n` (a carriage return `\r`, a tab `\t`). An estate with such a
+value did not plan before.
+
 ### v0.121.0
 
 **`satz copy-interfaces <workload estate> --from <the organization's estate>`** (ADR 0111) copies

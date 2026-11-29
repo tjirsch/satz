@@ -5509,10 +5509,28 @@ fn insert_entity(
 ) -> Result<(), PipelineError> {
     let span = Span { file: file.to_string(), line: line as u32 };
     // Within one source file the same address may recur only with the SAME
-    // body (idempotent, provenance accumulates); a different body is the
-    // conflict the fold would raise across files, raised here with both lines.
+    // body in the SAME position (idempotent, provenance accumulates); a different
+    // body or, for a type that lives where it is written, a different enclosing
+    // node is the conflict the fold would raise across files, raised here with
+    // both lines.
+    let here: &[String] = if scope == Scope::Node { node_path } else { &[] };
     match own.entities.get_mut(&addr) {
-        Some(existing) if existing.body == body => existing.provenance.push(span),
+        Some(existing) if existing.body == body && crate::algebra::position(existing) == here => existing.provenance.push(span),
+        Some(existing) if existing.body == body => {
+            let first = existing.provenance.first().map(|s| s.line).unwrap_or(0);
+            return perr(
+                file,
+                line,
+                format!(
+                    "{}.{} is declared twice in this file under different parents: under {} at line {} and under {} here — one address is one resource, so give each its own label",
+                    addr.tf_type,
+                    addr.label,
+                    crate::algebra::position_text(crate::algebra::position(existing)),
+                    first,
+                    crate::algebra::position_text(here),
+                ),
+            );
+        }
         Some(existing) => {
             let first = existing.provenance.first().map(|s| s.line).unwrap_or(0);
             return perr(
@@ -5938,6 +5956,85 @@ use "p.satz"
         let conflicts = folded.conflicts();
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].candidates.len(), 2);
+        assert!(!conflicts[0].is_positional());
+        let message = conflicts[0].message();
+        assert!(message.contains("2 disagreeing definitions") && message.contains("t.satz:") && message.contains("p.satz:"), "{}", message);
+    }
+
+    /// A folder lives where it is written: the emitter derives its parent from the
+    /// node it stands under. The same address under two nodes is two resources, and
+    /// the fold kept the first and dropped the other.
+    #[test]
+    fn one_address_under_two_parents_in_one_file_is_refused_with_both_lines() {
+        let estate = r#"estate t
+
+google_folder {
+  alpha {
+    display_name = "Alpha"
+    google_folder {
+      shared { display_name = "Shared" }
+    }
+  }
+  beta {
+    display_name = "Beta"
+    google_folder {
+      shared { display_name = "Shared" }
+    }
+  }
+}
+"#;
+        let line = |under: &str| {
+            let at = estate.lines().position(|l| l.contains(under)).unwrap();
+            at + 1 + estate.lines().skip(at).position(|l| l.contains("shared {")).unwrap()
+        };
+        let e = fragments_from_source("t.satz", estate, &Env::new(), &Table, &|p| Err(format!("no {}", p))).expect_err("two parents");
+        assert_eq!(e.line, line("beta {"), "{}", e);
+        assert!(e.msg.contains("google_folder.shared is declared twice in this file under different parents"), "{}", e.msg);
+        assert!(e.msg.contains(&format!("under folder \"alpha\" at line {}", line("alpha {"))), "{}", e.msg);
+        assert!(e.msg.contains("under folder \"beta\" here"), "{}", e.msg);
+
+        // a type that does not live where it is written still folds from two nodes
+        let groups = estate.replace("    google_folder {\n      shared { display_name = \"Shared\" }", "    google_cloud_identity_group {\n      shared { display_name = \"Shared\" }");
+        let frags = fragments_from_source("t.satz", &groups, &Env::new(), &Table, &|p| Err(format!("no {}", p))).expect("a group has no position");
+        assert!(fold_fragments(&Table, &frags).conflicts().is_empty());
+    }
+
+    #[test]
+    fn one_address_under_two_parents_across_files_is_a_conflict_naming_both_sites() {
+        // each file declares its own folder and the same `shared` under it
+        let under = |folder: &str| format!("google_folder {{\n  {} {{\n    display_name = \"Top\"\n    google_folder {{\n      shared {{ display_name = \"Shared\" }}\n    }}\n  }}\n}}\n", folder);
+        let estate = "estate t\n\nuse \"a.satz\"\nuse \"b.satz\"\n";
+        let load = |p: &str| match p {
+            "a.satz" => Ok(under("alpha")),
+            "b.satz" => Ok(under("beta")),
+            other => Err(format!("no {}", other)),
+        };
+        let frags = fragments_from_source("t.satz", estate, &Env::new(), &Table, &load).unwrap();
+        let folded = fold_fragments(&Table, &frags);
+        let conflicts = folded.conflicts();
+        assert_eq!(conflicts.len(), 1, "{:?}", folded);
+        assert_eq!(conflicts[0].addr, Address { tf_type: "google_folder".into(), label: "shared".into() });
+        assert!(conflicts[0].is_positional());
+        let message = conflicts[0].message();
+        assert!(message.starts_with("google_folder.shared: declared under 2 different parents — "), "{}", message);
+        assert!(message.contains("under folder \"alpha\" (a.satz:") && message.contains("under folder \"beta\" (b.satz:"), "{}", message);
+    }
+
+    #[test]
+    fn the_same_declaration_reached_twice_in_one_position_folds() {
+        // two files that say the same thing: `alpha`, and `shared` under it
+        let both = "google_folder {\n  alpha {\n    display_name = \"Alpha\"\n    google_folder {\n      shared { display_name = \"Shared\" }\n    }\n  }\n}\n";
+        let estate = "estate t\n\nuse \"a.satz\"\nuse \"b.satz\"\n";
+        let load = |p: &str| match p {
+            "a.satz" | "b.satz" => Ok(both.to_string()),
+            other => Err(format!("no {}", other)),
+        };
+        let frags = fragments_from_source("t.satz", estate, &Env::new(), &Table, &load).unwrap();
+        let folded = fold_fragments(&Table, &frags);
+        assert!(folded.conflicts().is_empty(), "{:?}", folded.conflicts());
+        let crate::algebra::Slot::Ok(e) = &folded.slots[&Address { tf_type: "google_folder".into(), label: "shared".into() }] else { panic!() };
+        assert_eq!(e.node_path, vec!["folder:alpha".to_string()]);
+        assert_eq!(e.provenance.len(), 2, "both sites are kept: {:?}", e.provenance);
     }
 }
 

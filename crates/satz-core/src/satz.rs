@@ -1238,12 +1238,29 @@ pub fn lex_spanned(src: &str, trivia: bool) -> Result<Vec<Token>, SatzError> {
 // Parser (recursive descent)
 // ---------------------------------------------------------------------------
 
+/// How deep lists and blocks may nest in one file. The parser, the formatter and the
+/// lowering all recurse once per level, so an unbounded file would end the process on
+/// its stack instead of in a message. The deepest file in this repository nests 9
+/// levels; nothing a provider's schema describes comes near this.
+pub const MAX_NESTING: usize = 256;
+
 struct P {
     toks: Vec<(Tok, usize)>,
     i: usize,
+    /// How many lists and blocks are open at `i`.
+    depth: usize,
 }
 
 impl P {
+    /// One level deeper — a `[` or a `{` just read at `line` — or the refusal.
+    fn enter(&mut self, line: usize) -> Result<(), SatzError> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            return err(line, format!("lists and blocks nested more than {} deep — a missing `]` or `}}`, or a generated file that never closes one?", MAX_NESTING));
+        }
+        Ok(())
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.i).map(|(t, _)| t)
     }
@@ -1274,10 +1291,12 @@ impl P {
             Some(Tok::Ident(id)) if id == "false" => Ok(Value::Bool(false)),
             Some(Tok::Ident(id)) => Ok(Value::Ref(id)),
             Some(Tok::LBrack) => {
+                self.enter(line)?;
                 let mut items = Vec::new();
                 loop {
                     if self.peek() == Some(&Tok::RBrack) {
                         self.next();
+                        self.depth -= 1;
                         break;
                     }
                     items.push(self.value()?);
@@ -1301,6 +1320,15 @@ impl P {
 
     /// Entries until the matching `}` (consumed).
     fn entries(&mut self) -> Result<Vec<Entry>, SatzError> {
+        // the `{` is the token before this one
+        let opened = self.toks.get(self.i.saturating_sub(1)).map(|(_, l)| *l).unwrap_or(1);
+        self.enter(opened)?;
+        let body = self.entries_open();
+        self.depth -= 1;
+        body
+    }
+
+    fn entries_open(&mut self) -> Result<Vec<Entry>, SatzError> {
         let mut out = Vec::new();
         // (key, name) → first line. A key that repeats inside ONE body is an error
         // naming both lines (`lifecycle_rule { A } lifecycle_rule { B }` would
@@ -2520,7 +2548,7 @@ fn comment_above(src: &str, line: usize) -> Option<String> {
 pub fn parse(src: &str) -> Result<File, SatzError> {
     let src = lf(src);
     let toks = lex(&src)?;
-    let mut p = P { toks, i: 0 };
+    let mut p = P { toks, i: 0, depth: 0 };
     let mut file = File::default();
     loop {
         let line = p.line();
@@ -3955,6 +3983,45 @@ fn collect_satz_deps(entries: &[Entry], out: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    // ---- nesting ----------------------------------------------------------
+
+    /// `levels` lists inside one another, as a param's value on the line after `params {`.
+    fn nested_lists(levels: usize) -> String {
+        format!("estate e\n\nparams {{\n  a = {}{}\n}}\n", "[".repeat(levels), "]".repeat(levels))
+    }
+
+    /// `levels` blocks inside one another, the outermost being the resource type's.
+    fn nested_blocks(levels: usize) -> String {
+        format!("estate e\n\ngoogle_folder {{\n  x {}= 1 {}\n}}\n", "{ y ".repeat(levels - 1), "}".repeat(levels - 1))
+    }
+
+    #[test]
+    fn nesting_up_to_the_cap_parses_and_one_level_more_is_a_message_at_its_line() {
+        parse(&nested_lists(MAX_NESTING)).expect("the cap itself parses");
+        let e = parse(&nested_lists(MAX_NESTING + 1)).expect_err("one more list is refused");
+        assert!(e.msg.contains(&format!("nested more than {} deep", MAX_NESTING)), "{}", e.msg);
+        assert_eq!(e.line, 4, "the line the list that went too deep opens on");
+
+        parse(&nested_blocks(MAX_NESTING)).expect("the cap itself parses");
+        // what parses is safe to walk: the formatter recurses once per level too
+        crate::fmt::format(&nested_lists(MAX_NESTING)).expect("the cap formats");
+        crate::fmt::format(&nested_blocks(MAX_NESTING)).expect("the cap formats");
+        let e = parse(&nested_blocks(MAX_NESTING + 1)).expect_err("one more block is refused");
+        assert!(e.msg.contains(&format!("nested more than {} deep", MAX_NESTING)), "{}", e.msg);
+        assert_eq!(e.line, 4);
+    }
+
+    #[test]
+    fn a_file_nested_without_bound_is_a_parse_error_not_a_stack_overflow() {
+        for src in [nested_lists(40_000), nested_blocks(40_000)] {
+            let e = parse(&src).expect_err("refused");
+            assert!(e.msg.contains("nested more than"), "{}", e.msg);
+        }
+        // a list inside blocks counts the blocks it stands in
+        let mixed = format!("estate e\n\ngoogle_folder {{\n  x {{\n    a = {}{}\n  }}\n}}\n", "[".repeat(MAX_NESTING), "]".repeat(MAX_NESTING));
+        assert!(parse(&mixed).expect_err("blocks and lists share the cap").msg.contains("nested more than"));
+    }
+
     // ---- `question` -------------------------------------------------------
 
     fn q(body: &str) -> String {

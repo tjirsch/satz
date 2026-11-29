@@ -492,7 +492,7 @@ pub(crate) mod tests {
         let resolver = crate::EstateResolver { registry: &reg };
         let load = |p: &str| [&base, &project].iter().find(|t| t.0 == p).map(|t| t.1.clone()).ok_or_else(|| format!("no {}", p));
         let fe = satz_core::pipeline::compile_estate("data_lake.satz", &src, &resolver, &load).unwrap_or_else(|e| panic!("{}\n{}", e, src));
-        let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs);
+        let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).expect("the params render");
         let variables = crate::emitter::emit_variables(&fe.tfvars, &Default::default(), &fe.inputs);
         assert!(!tfvars.contains("interface."), "no read is written as text:\n{}", tfvars);
         assert!(tfvars.contains("infra-project-name = \"acme-deploy-data\"\n"), "{}", tfvars);
@@ -509,7 +509,7 @@ pub(crate) mod tests {
         // an input is the variable the resources read: a static read is its value, a looked-up one is refused
         let input = |read: &str| format!("{}\ninputs {{\n  lake = \"${{{{interface.data-lake.{}}}}}\"\n}}\n", with(""), read);
         let fe = satz_core::pipeline::compile_estate("data_lake.satz", &input("project_id"), &resolver, &load).unwrap_or_else(|e| panic!("{}", e));
-        let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs);
+        let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).expect("the params render");
         assert!(tfvars.contains("lake = \"acme-data-lake-001\"\n"), "{}", tfvars);
         let e = satz_core::pipeline::compile_estate("data_lake.satz", &input("project_number"), &resolver, &load).err().expect("a looked-up input is refused");
         assert!(e.msg.contains("input `lake`") && e.msg.contains("looks up"), "{}", e.msg);

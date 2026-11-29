@@ -3025,7 +3025,7 @@ fn pipeline_b_compile_using(
         manifest: out.manifest,
         providers_tf,
         variables_tf: crate::emitter::emit_variables(&fe.tfvars, &descriptions, &fe.inputs),
-        tfvars: crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs),
+        tfvars: crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).map_err(|e| format!("write: terraform.tfvars: {}", e))?,
         imports_tf: out.imports_tf,
         interface,
         exports: fe.exports,
@@ -3206,7 +3206,13 @@ pub(crate) fn compile_tail(
         }
     }
     if !fe.interface_files.is_empty() {
-        out.interface_tf = crate::emitter::interface_tf(&locals, &fe.interface_files);
+        out.interface_tf = match crate::emitter::interface_tf(&locals, &fe.interface_files) {
+            Ok(text) => text,
+            Err(e) => {
+                f.push(Finding::new(Severity::Error, Kind::Emit, format!("write: {}", e)));
+                return Tail { folded, out: None, providers_tf: None, interface: None, findings: f };
+            }
+        };
         out.names = locals
             .values
             .iter()
@@ -3465,16 +3471,15 @@ fn conflict_findings(folded: &satz_core::algebra::Folded, f: &mut Vec<crate::fin
     }
     let mut files: Vec<String> = Vec::new();
     for c in &conflicts {
-        let sites: Vec<String> =
-            c.candidates.iter().flat_map(|(_, spans)| spans.iter().map(|s| format!("{}:{}", s.file, s.line))).collect();
-        for (_, spans) in &c.candidates {
-            for sp in spans {
+        let message = c.message();
+        for candidate in &c.candidates {
+            for sp in &candidate.provenance {
                 files.push(sp.file.clone());
                 f.push(
                     Finding::new(
                         Severity::Error,
                         Kind::Conflict,
-                        format!("{}.{}: {} disagreeing definitions — {}", c.addr.tf_type, c.addr.label, c.candidates.len(), sites.join(", ")),
+                        message.clone(),
                     )
                     .in_group("composition conflicts")
                     .located(sp.file.clone(), sp.line),
@@ -6608,14 +6613,14 @@ mod corpus {
         ctx.registry = Some(&reg);
         let mut out = crate::emitter::emit(&folded, &ctx).unwrap_or_else(|e| panic!("{}: write failed: {}", name, e));
         if !fe.interface_files.is_empty() {
-            out.interface_tf = crate::emitter::interface_tf(&locals, &fe.interface_files);
+            out.interface_tf = crate::emitter::interface_tf(&locals, &fe.interface_files).unwrap_or_else(|e| panic!("{}: interface.tf: {}", name, e));
             let findings = crate::consumer::check_project(&out.manifest, &fe.interface_files);
             assert!(findings.is_empty(), "{}: a project case is held to its interface: {:?}", name, findings.iter().map(|f| &f.message).collect::<Vec<_>>());
         }
         let mut snapshot = format!(
             "{}\n---tfvars---\n{}\n---imports---\n{}",
             sorted_lines(&out.main_tf).join("\n"),
-            sorted_lines(&crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs)).join("\n"),
+            sorted_lines(&crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).unwrap_or_else(|e| panic!("{}: terraform.tfvars: {}", name, e))).join("\n"),
             sorted_lines(&out.imports_tf).join("\n")
         );
         // a project case's interface.tf is emission too
@@ -6713,7 +6718,7 @@ mod named_uses_gate {
         Some(format!(
             "{}\n---tfvars---\n{}",
             crate::corpus::sorted_lines(&out.main_tf).join("\n"),
-            crate::corpus::sorted_lines(&crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs)).join("\n")
+            crate::corpus::sorted_lines(&crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).ok()?).join("\n")
         ))
     }
 
@@ -6802,7 +6807,7 @@ mod named_uses_gate {
         assert!(block("web--vm-zone").contains("description = \"The zone the machine runs in\""), "{}", block("web--vm-zone"));
         assert!(block("db--vm-zone").contains("type = string"));
         assert!(block("vm-zone").contains("description = \"The zone the machine runs in\""));
-        let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs);
+        let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).expect("the params render");
         assert!(tfvars.contains("web--vm-zone = \"europe-west3-a\"\n") && tfvars.contains("db--vm-zone = \"europe-west3-b\"\n"), "{}", tfvars);
     }
 
@@ -6950,7 +6955,7 @@ google_org_policy_policy {
         let mut ctx = crate::emitter::EmitCtx::from_front_end(&fe);
         ctx.registry = Some(&reg);
         let out = crate::emitter::emit(&folded, &ctx).map_err(|e| format!("write: {}", e))?;
-        Ok((out.main_tf, crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs), fe))
+        Ok((out.main_tf, crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs)?, fe))
     }
 
     fn emit(estate: &str) -> (String, String, satz_core::pipeline::FrontEnd) {
