@@ -82,7 +82,7 @@ def parse_params(satz_text):
 
 
 def interface_of_use(path):
-    """`vendor/<project>/<interface>/satz/interface.satz` → `<interface>`; "" when the path has another shape."""
+    """`interfaces/incoming/<folder>/<interface>/satz/interface.satz` → `<interface>`; "" when the path has another shape."""
     parts = path.split("/")
     return parts[-3] if len(parts) >= 3 and parts[-2] == "satz" else ""
 

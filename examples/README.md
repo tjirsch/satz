@@ -56,8 +56,7 @@ From the repository root, with `satz` on the path:
 satz --config examples/acme transpile C0example.satz
 
 # 2. the example takes its two interface folders whole: its identity, and its folder
-mkdir -p examples/acme/simple-project/interfaces/incoming
-cp -R examples/acme/interfaces/outgoing/delegation-shop examples/acme/interfaces/outgoing/shop examples/acme/simple-project/interfaces/incoming/
+satz --config examples/acme/simple-project copy-interfaces simple-project.satz --from examples/acme
 
 # 3. the example: writes examples/acme/simple-project/hcl/
 satz --config examples/acme/simple-project transpile simple-project.satz

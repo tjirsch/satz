@@ -1,6 +1,6 @@
 # 0070 — an estate publishes declared interface modules of static values and lookups, one per team; consumers attach in their own state or contribute through the estate
 
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0075 (`each` writes an interface per entry, and `satz add-project` is removed), ADR-0092 (`interfaces/outgoing/` and `interfaces/incoming/`), ADR-0093 (`satz init --from` where `init --project` stood), ADR-0094 (a value is read by the name of its interface folder), ADR-0096 (`request` is `entries`, and the workload folder is required), ADR-0101 (a delegation is two packs) and ADR-0111 (`satz copy-interfaces`)
 - **Date:** 2026-09-25
 - **Shipped in:** the release that follows
 

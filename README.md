@@ -51,21 +51,12 @@ Two different files are involved:
 | | `--config <FILE>` | positional `<ESTATE>` |
 |---|---|---|
 | **Is** | the **project** config — TOML | the **estate** — Satz |
-| **Example** | `config.toml`, `../config.toml` | `C0example.satz` |
+| **Example** | `config.toml`, `../config.toml`, `~/estates/acme` (the directory that holds it) | `C0example.satz` |
 | **Holds** | `yaml_dir`, `hcl_dir`, `interfaces_dir`, `schema_dir`, `include_dirs`, providers | params, `terraform` block, folders, projects, resources |
 | **Default** | `./config.toml` (error if missing) | none — required |
 | **Path resolves against** | your current directory | **`yaml_dir`** |
 
-`config.toml` is the anchor for everything else: `yaml_dir`, `hcl_dir`, `interfaces_dir`, `schema_dir` and `include_dirs` resolve relative to **the config file's own directory**, not your current one. So you can work from anywhere as long as you point `--config` at it:
-
-```bash
-# from the project root (config.toml is in the current directory)
-satz transpile C0example.satz
-satz bootstrap  C0example.satz
-
-# from a subdirectory such as hcl/ — yaml_dir still resolves from config.toml's directory
-satz transpile C0example.satz --config ../config.toml
-```
+`config.toml` is the anchor for everything else: `yaml_dir`, `hcl_dir`, `interfaces_dir`, `schema_dir` and `include_dirs` resolve relative to **the config file's own directory**, not your current one, so a command runs from any directory that `--config` points back from ([Running from anywhere](#running-from-anywhere)).
 
 **`--config` takes a path; the positional takes a bare filename inside
 `yaml_dir` — or any existing path, which is taken as given** (so
@@ -84,9 +75,10 @@ Two forms that do not work:
 
 These options can be placed anywhere in the command (e.g., before or after subcommands):
 
-- `--config <FILE>`: Path to the **project** config file (`config.toml`, TOML — not the estate file). Mandatory for most commands if `config.toml` is not in the current directory. Every relative path inside it resolves from its own directory.
+- `--config <FILE>`: the **project** config file (`config.toml`, TOML — not the estate file), or the estate directory that holds it. Mandatory for most commands if `config.toml` is not in the current directory. Every relative path inside it resolves from its own directory.
 - `--validation <LEVEL>`: what a missing required argument does (`warn`, `error`, `none`; see [Schema Validation](#schema-validation)). Default from project config or `warn`.
 - `--html-help`: open the documentation site in the browser at the invoked command's section (`satz transpile --html-help`); alone (`satz --html-help`) the front page. Commands without a section of their own open the command table.
+- `-V`, `--version`: print the version.
 - `--verbose`: Enable verbose output. When invoked without a subcommand (e.g. `satz --verbose`), prints full recursive help listing all subcommands and their options.
 - `--no-actions`: never execute a declared [`action`](#run-actions-run-actions), whatever `run-actions` was asked to do.
 - `--no-pack-actions`: consider only the estate's own actions; ignore any a `use`d pack declares.
@@ -101,6 +93,7 @@ User-level **parameters** (e.g. when to check for updates) live in **`~/.config/
 | Option | Default | Description |
 |--------|---------|-------------|
 | `self_update_frequency` | `"always"` | When to check for updates on normal runs: `never`, `always`, or `daily` (at most once per 24 hours). The check only reports a newer version; it installs nothing. |
+| `last_update_check` | none | When the last update check ran, as a Unix timestamp. satz writes it; `daily` reads it. |
 | `[[silence]]` | none | Message kinds this machine leaves out of every estate's printed output, each with a `reason`. Whole kinds only — a `subject` here is refused, because it belongs to one estate. Managed by `satz silence add --machine`; see [Silencing a message](#silencing-a-message-silence). |
 
 **Estate config** (paths, providers, etc.) stays in **`config.toml`** per repository; see [Configuration](#configuration) below.
@@ -113,11 +106,11 @@ self_update_frequency = "daily"
 
 ## Installation
 
-### Using cargo-dist Installer (Recommended)
+### Using the cargo-dist installer
 
 Releases carry binaries for macOS on Apple silicon, Linux on x86_64 and ARM64, and
 Windows on x86_64. On an Intel Mac or on ARM64 Windows the installers stop with an error;
-build from source there with `cargo install --git https://github.com/tjirsch/satz --locked`.
+build [from source](#from-source) there.
 
 Install the latest release using the cargo-dist installer:
 
@@ -125,26 +118,28 @@ Install the latest release using the cargo-dist installer:
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tjirsch/satz/releases/latest/download/satz-installer.sh | sh
 ```
 
-This will install `satz` to `~/.local/bin` and automatically add it to your PATH if needed.
+This installs `satz` to `~/.local/bin` and adds that directory to your PATH where it is missing.
 The installer checks the archive it downloads against its sha256 with `sha256sum`, and
 skips that check where the command is missing; check the archive yourself then, against
 the release's `sha256.sum`, with `shasum -a 256 <file>`.
 
-> **Note:** The installer will:
-> - Install the binary to `~/.local/bin`, and its PATH helper to `~/.config/satz/env.sh`
->   (`env.fish` for fish), beside its install receipt
-> - Source that helper from your shell profiles (`.zshrc`, `.bashrc`, `.bash_profile`,
->   `.profile`, and fish's `conf.d`). A profile line that sources `~/.local/bin/env` — a
->   helper other installers into `~/.local/bin` share — is rewritten to the new one, and
->   `~/.local/bin/env` is moved there
-> - Provide instructions to refresh your shell
->
-> Removing satz means `~/.local/bin/satz`, `~/.config/satz/`, and those profile lines.
->
-> If you prefer a different location, you can override it:
-> ```bash
-> curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tjirsch/satz/releases/latest/download/satz-installer.sh | CARGO_DIST_FORCE_INSTALL_DIR=/your/custom/path sh
-> ```
+The installer:
+
+- installs the binary to `~/.local/bin`, and its PATH helper to `~/.config/satz/env.sh`
+  (`env.fish` for fish), beside its install receipt;
+- sources that helper from your shell profiles (`.zshrc`, `.bashrc`, `.bash_profile`,
+  `.profile`, and fish's `conf.d`). A profile line that sources `~/.local/bin/env` — a
+  helper other installers into `~/.local/bin` share — is rewritten to the new one, and
+  `~/.local/bin/env` is moved there;
+- prints how to refresh your shell.
+
+Removing satz means `~/.local/bin/satz`, `~/.config/satz/`, and those profile lines.
+
+Another location is given in `CARGO_DIST_FORCE_INSTALL_DIR`:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tjirsch/satz/releases/latest/download/satz-installer.sh | CARGO_DIST_FORCE_INSTALL_DIR=/your/custom/path sh
+```
 
 ### On Windows
 
@@ -170,17 +165,18 @@ What differs on Windows:
 
 ### From Source
 
-Install directly with cargo:
+Install with cargo, from the repository or from a checkout:
 ```bash
-cargo install --path .
+cargo install --git https://github.com/tjirsch/satz --locked
+cargo install --path . --locked
 ```
-This builds the release binary and installs it to `~/.cargo/bin` (no sudo required); ensure that directory is on your `PATH`.
+Either builds the release binary and installs it to `~/.cargo/bin` (no sudo required); ensure that directory is on your `PATH`.
 
 ## CLI Usage
 
 All commands accept the [global options](#global-options) (`--config`, `--validation`, `--verbose`, `--html-help`, `--silence`, `--no-impersonate`, `--no-api-preflight`, `--no-actions`, `--no-pack-actions`, all below), before the command or after it. `satz --help` lists them; a command's own help lists only that command's options. `satz <command> -h` is the one-line-per-option summary, `--help` the full text (both wrap to your terminal), `--html-help` opens the command's section on the documentation site. The groups below are the ones `satz --help` prints, in the same order:
 
-Every reporting command takes the same two arguments: `--format`, the rendering, and `--out`, the file it lands in. A command's `--help` lists exactly the formats it writes and anything else is refused naming them; a command that writes `markdown` writes `pdf` too, the same document typeset. A table in a PDF is laid out from what it holds: a column of status glyphs is as wide as a glyph and the prose columns share the rest in proportion to their text, the first row is a header that repeats on every page the table spans, and a document that holds a table of five columns or more is landscape from its first page to its last. `--out` may name the file with its extension or without one — `--format pdf --out evidence/cis` writes `evidence/cis.pdf` — and a name ending in another format's extension (`--format pdf --out cis.md`) is refused. One invocation produces exactly one artefact at exactly one named path and says on stderr where it went, so nothing reaches the console that nobody asked for and `--format json --out - | jq` is a clean pipe. Five commands answer on the console instead, because what they produce is not a document: `update-prerequisites`, which edits the estate and reports what it wrote, `prowler`, which prints a command line to paste, `mcp-config`, which prints the block an MCP client reads, and `add-preset` and `remove-preset`, which report the switch they made. `remediation-plan` and `doc-presets` write several files each, so they take `--out-dir <DIR>`.
+Every reporting command takes the same two arguments: `--format`, the rendering, and `--out`, the file it lands in. A command's `--help` lists exactly the formats it writes and anything else is refused naming them; a command that writes `markdown` writes `pdf` too, the same document typeset. A table in a PDF is laid out from what it holds: a column of status glyphs is as wide as a glyph and the prose columns share the rest in proportion to their text, the first row is a header that repeats on every page the table spans, and a document that holds a table of five columns or more is landscape from its first page to its last. `--out` may name the file with its extension or without one — `--format pdf --out evidence/cis` writes `evidence/cis.pdf` — and a name ending in another format's extension (`--format pdf --out cis.md`) is refused. One invocation produces exactly one artifact at exactly one named path and says on stderr where it went, so nothing reaches the console that nobody asked for and `--format json --out - | jq` is a clean pipe. A command that edits the estate or a pack, or that prints something to paste, answers on the console instead and takes no `--out`: `update-prerequisites`, `add-preset`, `remove-preset`, the entry commands, `copy-interfaces` and the pack commands report what they wrote, `prowler` prints a command line to paste, `mcp-config` the block an MCP client reads, and `transpile` and `scan` print their messages. Where such a command takes `--format`, `json` is the same answer as data on stdout. `remediation-plan` and `doc-presets` write several files each, so they take `--out-dir <DIR>`.
 
 **Estate**
 
@@ -188,11 +184,11 @@ Every reporting command takes the same two arguments: `--format`, the rendering,
 |---------|---------------------|
 | `init` | `--defaults`, `--providers`, `--tf-tool`, `--customer-id`, `--customer-shortname`, `--billing-account-infra`, `--customer-organization-id`, `--customer-domain`, `--iac-user`, `--default-region`, `--infra-project-name`, `--infra-bucket-name`, `--from <folder>…` with `--name <estate name>` (a workload estate, from the interface folders the organization's estate wrote for a delegation and for each folder and project its account works in), `--force` (rewrite the estate file this run writes instead of merging into it or refusing; `config.toml`, `.gitignore` and the schemas are kept), `--interview` (ask for what is still unbound) |
 | `check-request <FILE> [ESTATE]` | a workload team's request file — a pack of `contributes_<param>` entries for the estate's list params — checked before it is copied into the estate: lists of the estate's flat namespace only — a named use's list takes no request — each entry shaped (its fields, and each value its field's pattern matches), no key the list holds for another entry, and the estate transpiled with the file in place |
-| `copy-interfaces <ESTATE> --from <PATH>` | `--report-only`, `--format` (`text`\|`json`) — run in a workload repository: copies the interface folders the workload estate reads — every `use` path under `interfaces/incoming/<folder>/`, in the estate file and the files it uses — each whole from the organization's `interfaces/outgoing/`. `--from` is the organization's estate folder, its `config.toml` or its estate file. A folder the organization does not publish is refused, naming those it has; a file the new copy lacks is removed; `.DS_Store`, `Thumbs.db`, `*~` and `.*.swp` are left out; a folder under `incoming/` the estate does not read is reported and left. The estate is transpiled against the new folders first, and a failing check copies nothing. Reports per folder the files added, removed and changed and the values that moved; `--report-only` writes nothing |
-| `interfaces <ESTATE>` | `--format` (`text`\|`json`), `--out` — every export with the interface it stands in, how a workload estate reads it (`static`, `lookup`, `map`), what it names and what may be attached to it, every interface with what it uses — a named use's, the folder `<use>-<interface>`, with `named` — and every list param with its key, fields, patterns, defaults and entries — a named use's named as the estate binds it, `reports.bucket_archives`, with `named`; the json form is what satz-studio reads |
+| `copy-interfaces <INPUT> --from <PATH>` | `--report-only`, `--format` (`text`\|`json`) — run in a workload repository: copies the interface folders the workload estate reads — every `use` path under `interfaces/incoming/<folder>/`, in the estate file and the files it uses — each whole from the organization's `interfaces/outgoing/`. `--from` is the organization's estate folder, its `config.toml` or its estate file. A folder the organization does not publish is refused, naming those it has; a file the new copy lacks is removed; `.DS_Store`, `Thumbs.db`, `*~` and `.*.swp` are left out; a folder under `incoming/` the estate does not read is reported and left. The estate is transpiled against the new folders first, and a failing check copies nothing. Reports per folder the files added, removed and changed and the values that moved; `--report-only` writes nothing |
+| `interfaces <INPUT>` | `--format` (`text`\|`json`), `--out` — every export with the interface it stands in, how a workload estate reads it (`static`, `lookup`, `map`), what it names and what may be attached to it, every interface with what it uses — a named use's, the folder `<use>-<interface>`, with `named` — and every list param with its key, fields, patterns, defaults and entries — a named use's named as the estate binds it, `reports.bucket_archives`, with `named`; the json form is what satz-studio reads |
 | `bootstrap <ESTATE>` | `--dry-run` (read-only incl. the prerequisites check), `--greenfield` (materialize an organization for a tenant nobody has signed in to the console with), `--no-default-grants` (never widen the caller's own IAM) |
-| `transpile <INPUT>` | `--output`, `--schema-dir`, `--print-variables`, `--check` (transpile in memory, write nothing), `--input <NAME>=<VALUE>` (repeatable: binds a template's input for the run — see [language §6.3](docs/language.md#inputs--a-templates-contract-the-values-a-reader-binds)), `--format` (`text`\|`json` — `json` prints the transpile as data, see [How a message is printed](#how-a-message-is-printed)), the first line of `main.tf` names the satz that written it, `--plan` / `--apply` (then run the tool in `hcl_dir`), `--scan` (then Checkov). An estate that exports values also gets `outputs.tf` and `interfaces_dir` — `common/` and one folder per workload estate, each interface as an HCL module and a Satz file, each folder stamped with its content hash — written whole, a removed interface's folder with it, and removed when it exports nothing. An estate that `use`s an interface file reads a value by the name of its interface folder, `"${{interface.<folder>.<value>}}"`, and is held to its attach points ([workload estates beside the organization's estate](docs/workflows.md#workload-estates-beside-the-estate)) |
-| `import [SOURCE]` | `--from` (`state`\|`org`\|`hcl`), `--all`, `--only <types>`, `--exclude <types>`, `--output` (default: `discovered.satz`), `--import-config`, `--into <estate>` (live: only the delta), `--as <estate>` (live: read as that estate's estate account), `--on-collision error\|counter`, `--customer-shortname`; state and hcl shapes: `--organization <n>`; live shape: `--generate-unmapped`; hcl shape: `--wrap-all` |
+| `transpile <INPUT>` | `--output`, `--schema-dir`, `--print-variables`, `--check` (transpile in memory, write nothing), `--input <NAME>=<VALUE>` (repeatable: binds a template's input for the run — see [language §6.3](docs/language.md#inputs--a-templates-contract-the-values-a-reader-binds)), `--format` (`text`\|`json` — `json` prints the transpile as data, see [How a message is printed](#how-a-message-is-printed)), `--plan` / `--apply` (then run the tool in `hcl_dir`), `--scan` (then Checkov). An estate that exports values also gets `outputs.tf` and `interfaces_dir` — `common/` and one folder per workload estate, each interface as an HCL module and a Satz file, each folder stamped with its content hash — written whole, a removed interface's folder with it, and removed when it exports nothing. An estate that `use`s an interface file reads a value by the name of its interface folder, `"${{interface.<folder>.<value>}}"`, and is held to its attach points ([workload estates beside the organization's estate](docs/workflows.md#workload-estates-beside-the-estate)) |
+| `import [SOURCE]` | `--from` (`state`\|`org`\|`hcl`), `--all`, `--only <types>`, `--exclude <types>`, `--output` / `-o` (default: `discovered.satz`; hcl shape: `imported-hcl.satz`), `--import-config`, `--into <estate>` (live: only the delta), `--as <estate>` (live: read as that estate's estate account), `--on-collision error\|counter`, `--customer-shortname`; state and hcl shapes: `--organization <n>`; live shape: `--generate-unmapped`; hcl shape: `--wrap-all` |
 | `adopt <INPUT>` | `--execute`, `--import`, `--activate`, `--only <types>` — dry run by default, and the dry run reads the state so a resource it already manages says so instead of counting as an import; exits non-zero on any failed/unresolvable/ambiguous row; `--import` reads `state list` first and skips already-managed addresses, and a run over every type that finishes with nothing unresolved acknowledges the packs' notices that name `satz adopt` |
 | `update-prerequisites [INPUT]` (alias `prerequisites`) | `--report-only`, `--format` (`text`\|`json`) — what the estate's resource types oblige it to declare and it does not: the roles its estate account is missing, and the APIs not enabled on the project their resources' calls are billed to. Writes both into the estate file and re-checks; `--report-only` lists them and exits non-zero. Without an estate: the table of resource types, roles and APIs. See [What an estate must declare](#what-an-estate-must-declare-update-prerequisites) |
 | `presets <INPUT>` | `--format` (`text`\|`markdown`\|`pdf`\|`json`), `--out <FILE>` — which kind of estate it is (an organization's estate, or a workload estate that reads interface folders) and, for an estate that reads interface folders, who delegated (`delegated_by`: the organization's estate, the estate account, the delegated resource); then every pack the pack graph in `presets_dir` offers, as this estate has it: the gate's answer and default, the line (`active`, `ungated`, `commented`, `absent`, `forked`, `misplaced`), whether the pack creates anything, what it needs and what needs it, the notices it carries with their severity and their state, and the transpile's pack messages. A `use` the graph does not know is listed as `unmanaged`, a named use with its name, one row per use. See [the pack graph](docs/language.md#616-offers--what-the-library-offers-an-estate) |
@@ -210,8 +206,8 @@ Every reporting command takes the same two arguments: `--format`, the rendering,
 | `plan [ARGS]` | runs `<tf_tool> plan` in `hcl_dir`, arguments passed through; an organization policy the state holds with rules and the estate declares reset gets `-replace` |
 | `apply [ARGS]` | runs `<tf_tool> apply` in `hcl_dir`, arguments passed through; an organization policy the state holds with rules and the estate declares reset gets `-replace`, which `main.tf` also names in a comment above that policy for an apply without satz |
 | `migrate <INPUT>` | `--mode` (`local`\|`cloud`; without it, the other of the two) |
-| `scan-plan <plan_json>` | `--output` (default: `mapping.yaml`) |
-| `generate-migration <mapping>` | `--output` (default: `migrate.sh`) |
+| `scan-plan <PLAN_JSON>` | `--output` (default: `mapping.yaml`) |
+| `generate-migration [MAPPING]` | `--output` (default: `migrate.sh`) |
 | `run-actions <INPUT>` | `--check` (each action's own dry-run form), `--execute` (the form that writes), `--only <names>`, `--phase <before-apply\|after-apply>` — prints what it would run and stops by default |
 | `check-consumer <DIR> [ESTATE]` | the HCL code of a workload beside the estate, held to the estate's interface, offline: `DIR` is the workload's directory of `.tf` files, read with its subdirectories; without `ESTATE` the one estate in `yaml_dir`. A module is an interface when its `source` ends in `<interface>/hcl`. Each message names the workload's file and line — an attachment resource onto the estate's object that no attach point (`export … attach [ … ]`) allows, an authoritative grant (`*_iam_policy`, `*_iam_binding`) or an organization policy on a node the estate manages, a resource the estate declares too, by natural key — and any message exits 1 ([workload estates beside the organization's estate](docs/workflows.md#workload-estates-beside-the-estate)) |
 
@@ -249,8 +245,8 @@ Every reporting command takes the same two arguments: `--format`, the rendering,
 | `questions <INPUT>` | `--format` (`text`\|`markdown`\|`pdf`\|`json`\|`xlsx`, the workbook: the decisions as a spreadsheet a customer fills in and sends back), `--out <FILE>`, `--unanswered` — every question the estate's packs declare with its state: `answered` when the estate's own params bind it, else `unanswered` with the default a pack offers or `blocking` when no file gives the param a value (every declaration is `none`), and each param question's `shape` — its default's, else where the packs read the param, for which the provider schema in `schema_dir` is read. `markdown` is the decisions sheet; `summary.complete` is the gate `bootstrap` and `transpile --apply` refuse on |
 | `interview <INPUT>` | `--create`, `--all`, `--accept-defaults` — asks the open questions one at a time at the terminal and writes each answer into the estate's params; `--create` writes the estate first from `presets/estate-core.satz`. A yes to a pack's question switches its line on as `add-preset` does — refused, naming it, while a pack it needs is off — and prints the notice that pack carries. An answer that would leave an estate satz refuses is refused and writes nothing. See [satz interview](docs/interview.md) |
 | `require <FRAMEWORK> <INPUT>` | `--format` (`text`\|`json`), `--out <FILE>`, *(catalog id, e.g. `cis-gcp-4.0`)* |
-| `report-compliance [<FRAMEWORK>] <INPUT>` | `--format` (`markdown`\|`json`\|`pdf`), `--out <FILE>`, `--prowler`, `--checkov`, `--no-live`, `--fail-on <statuses>` |
-| `scan [<INPUT>]` | Checkov over `hcl_dir`; with the estate, each finding is pointed at the Satz block that declared the resource, and at the named use that wrote it; failed checks exit 1 |
+| `report-compliance <FRAMEWORK> [ESTATE]` | `--format` (`markdown`\|`json`\|`pdf`), `--out <FILE>`, `--prowler`, `--checkov`, `--no-live`, `--fail-on <statuses>` |
+| `scan [ESTATE]` | `--format` (`text`\|`json`; `json` needs the estate) — Checkov over `hcl_dir`; with the estate, each finding is pointed at the Satz block that declared the resource, and at the named use that wrote it; failed checks exit 1 |
 | `prowler <INPUT>` | `--format` (`text`\|`json`) — the Prowler invocation this estate needs, printed. `text` puts the command line on stdout and NOTHING else, so it can be pasted into a shell or piped to a clipboard; what the line cannot say — a scan not narrowed to projects, a project left out of `--project-ids` because its id is built from a reference to another resource (which only an apply resolves), a framework the estate names that Prowler has no equivalent of, an estate that binds no `compliance_frameworks`, the command to run afterwards — goes to stderr. The organization and the project ids the estate declares (a `{param}` in an id is its value), as `--compliance` the union of the frameworks it is HELD TO (`compliance_frameworks`) and the frameworks its packs CLAIM (which also filters which checks run), `--output-formats json-ocsf`, and an output file under `evidence/prowler/<UTC date>/` named for the scope and the UTC minute (`org-2026-09-13T08-30Z.ocsf.json`) — Prowler appends to an output file that already exists, so each scan needs a name of its own: run `satz prowler` again for the next scan. satz never runs Prowler: the scan spends API quota in every project, and Prowler reads as whoever is signed in rather than as the estate account |
 | `triage <FRAMEWORK> <INPUT>` | `--prowler <file>` (required), `--format` (`markdown`\|`pdf`\|`json` — `{"rows": […]}`, the value the MCP tool `satz_triage` returns), `--out <FILE>`, `--fix` — every Prowler FAIL sorted into who-fixes-it buckets against the estate's claims, and the checks Prowler maps to no control of the framework counted in a section of their own; `--fix` adds the estate delta they imply to the report (markdown only, proposed, never written) |
 | `remediation-plan <FRAMEWORK> <INPUT>` | `--prowler <file>` (required), `--checkov`, `--out-dir <DIR>`, `--merge <authored.json>` — the remediation dossier: triage joined with Checkov per resource, counted, written as `dossier.json` + `findings.csv` + `findings.xlsx` (mechanical columns filled, `[Authored]` columns and who authored them, Review dropdown) + `meta.json` under `evidence/plan/<framework>-<UTC minute>/` (`cis-gcp-4.0-2026-09-13T08-30Z`, dashes for colons so the name is valid on every platform) unless `--out-dir` names another — a run in a minute that already has a folder takes the next free name (`…_002`), created by that run, so no run writes into another's; offline and deterministic (the dossier hash names the run). `--merge` fills the `[Authored]` columns from an `authored.json` written against this run's hash — every entry names `authored_by` and `authored_at` — and keeps it beside the run; `dossier.json` and its hash do not change |
@@ -271,7 +267,7 @@ Every reporting command takes the same two arguments: `--format`, the rendering,
 | `mcp-config <INPUT>` | `--client` (`claude-code`\|`claude-desktop`; default `claude-code`), `--allow` (`read`\|`write`\|`exec`, comma-separated; default `read`), `--write`, `--force`, `--file <FILE>`, `--name <KEY>` — the MCP client configuration this estate needs, printed on stdout and nothing else, so it can be piped into a file or a clipboard; what the block cannot say goes to stderr. See [Configuring an MCP client](#configuring-an-mcp-client-mcp-config) |
 | `whoami [INPUT]` | `--offline` — print BOTH halves of the identity: the signed-in account and its sign-in file, and what the estate's live commands run as — in cloud mode its estate account, impersonated by the signed-in account; in local mode the signed-in account itself, with the `satz migrate` that switches to the estate account — checked: may the signed-in person act as that account, is the quota project reachable, and does it hold the permissions the estate's resource types need |
 
-Details for each command are below.
+The sections below describe the commands that need more than their row; for a command without a section, the row and the page it links to are the description.
 
 ### Initialize Project (`init`)
 Bootstrap a new project directory with default folders, config, .gitignore, and schemas.
@@ -294,13 +290,13 @@ satz init \
 - `--billing-account-infra <ID>`: Billing account ID.
 - `--customer-organization-id <ID>`: GCP Organization ID.
 - `--customer-domain <DOMAIN>`: Primary domain name.
-- `--iac-user <EMAIL>`: Initial Admin User (default: `first.admin@<customer-domain>`).
+- `--iac-user <EMAIL>`: Initial Admin User (default: the signed-in person; `none` where nobody is signed in).
 - `--default-region <REGION>`: Default GCP region (default: `europe-west3`).
 - `--infra-project-name <ID>`: Override for the infrastructure project ID.
 - `--infra-bucket-name <NAME>`: Override for the state bucket name.
 - The workload folder — the folder directly under the organization that holds the delegated resources of workloads — is required, and it is the answer to `workload_folder_name`, which init leaves open: `satz interview` (or `--interview`) or satz-studio asks it, and an empty answer is refused. The name declares the folder (`google_folder.workload_folder`) and publishes its `folders/<number>` as the core export `workload_folder`. A folder of that name the customer already has is imported with `satz adopt <estate> --execute --import` before the first apply.
 - Values come from three places and no fourth: what you state on the command line, what the signed-in person's identity can answer, or `none`. Derivation is automatic and needs no flag — the identity gives `first_admin` and `customer_domain`, `organizations:search` gives `customer_organization_id` and the `C0…` directory customer, `billingAccounts.list` gives the account when exactly one is open, and `infra_project_name` / `infra_bucket_name` follow from `customer_shortname`. Each derived value is printed with the source it came from. What nothing can answer is written `none` — the param with no value — and named, and `satz bootstrap` refuses by param until it is set — a placeholder would look like an answer. `--from-live` is accepted and ignored.
-- `--interview`: a bootstrap param is stated, derived or ASKED — there is no fourth state where the estate is simply born incomplete. With this flag init passes the estate it just wrote to `satz interview`, which asks for whatever is still unbound. It is a flag rather than the default because the interview is interactive and a scripted run must not block on it.
+- `--interview`: init passes the estate it just wrote to `satz interview`, which asks for whatever is still unbound. The interview is interactive, so a scripted run leaves the flag out.
 - The pack menu — one commented `use … when` line per pack, under the phase it can be adopted in — is written from `pack-graph.json` in `presets_dir`, the pack graph that ships with the presets. With no graph there the estate is written without pack lines, and init says so: `satz get-presets`, then `satz merge-presets`, write them where the menu goes. A graph a newer library wrote is read as data; `satz self-update` brings the binary that knows its packs.
 - Running `init` again on an estate that exists MERGES: the params this command line names are written in, every other line is left exactly as it is, and each one is reported as set, changed or kept. `--force` rewrites the estate file instead; `config.toml`, `.gitignore` and a schema that exist are kept with or without it.
 - A refused run writes nothing: every flag, every interface folder `--from` names, the estate's name and text and the estate file it would write are checked before the first write, so the corrected run succeeds in the same folder without `--force`. A run that fails while writing — a schema that cannot be fetched — removes what it wrote, puts back a folder it replaced and says so.
@@ -356,6 +352,12 @@ its delegation, and one account works in any number of delegated resources of ei
 | [`delegation`](presets/README.md#delegationsatz) | a delegation: the identity of a team | the infrastructure project `<shortname>-deploy-<name>`, the account `svc-deploy-<name>`, its state bucket `<shortname>-deploy-<name>-state`, the estate account user group at the entry's address, created empty, and the grant that lets that group act as the account | `roles/billing.user` on the billing account and `roles/browser` on the organization, unless the entry says more |
 | [`delegated-folders`](presets/README.md#delegated-folderssatz) | a folder, for a team that creates and applies its own projects | the folder | project and folder creation, project access and APIs **on its own folders only**; no access control on any folder |
 | [`delegated-projects`](presets/README.md#delegated-projectssatz) | a Google project, for a team that works in a project it is given | the project, with no account, state bucket or group of its own | access and APIs **on that project only** |
+
+An estate whose estate account user group exists in the directory already imports it once, before the first apply, and the plan then shows no group to create:
+
+```bash
+satz adopt C0example.satz --only google_cloud_identity_group --execute --import
+```
 
 ```
 params {
@@ -516,7 +518,7 @@ click, a partial apply — only `tofu import` by hand brings it under management
 roles and the APIs `satz update-prerequisites` would write — and names the questions a
 customer must answer because no default is possible.
 
-A pack is a fragment, so satz folds it into an estate to see what it writes: a synthesised
+A pack is a fragment, so satz folds it into an estate to see what it writes: a synthesized
 one, with the documented example values for the estate's own params and the pack's own
 declared defaults for its questions, which checks the pack the way a customer first meets
 it. `--against <estate>` judges it inside a real estate instead.
@@ -719,16 +721,7 @@ satz transpile <INPUT> [options]
 
 Above each organization policy the estate declares `reset = true`, `main.tf` carries two comment lines: the API refuses to switch a policy with rules to reset in place (`Cannot set PolicyRules if reset is true`), and an apply that does not run through satz needs `tofu apply -replace=<address>` while the state holds that policy with rules. `satz plan` and `satz apply` add that `-replace` themselves, and enable the APIs the estate declares on the billed project before the tool starts. See [Transpile, plan, apply](docs/workflows.md#transpile-plan-apply) and [The API prerequisites check](docs/workflows.md#the-api-prerequisites-check).
 
-**Running from subdirectories:**
-You can run the transpile command from any directory (e.g., from within the `hcl/` folder) by specifying the config path. Both styles are supported:
-```bash
-# Global option before subcommand
-satz --config ../config.toml transpile my-infra.satz
-
-# Global option after subcommand (Recommended)
-satz transpile my-infra.satz --config ../config.toml
-```
-This reads `../satz/my-infra.satz` and writes the HCL into `hcl_dir`, here the current directory.
+The first line of `main.tf` names the satz that wrote it. The command runs from any directory that `--config` points back from ([Running from anywhere](#running-from-anywhere)).
 
 **Satz estates — the fragment pipeline:**
 A `.satz` input transpiles through the fragment pipeline: every source
@@ -841,7 +834,7 @@ pulled into an estate with `use` and rendered as `google_org_policy_policy` reso
 like any other. GCP **managed** constraints (their name contains `.managed.`, e.g.
 `iam.managed.disableServiceAccountKeyCreation`) differ: depending on organization state they
 must be *activated*, then *imported as-is*, and only then *modified*.
-`satz adopt --activate` (see [Adopting what already exists](#adopting-what-already-exists-adopt-brownfield))
+`satz adopt --activate` (see [Adopting what already exists](#adopting-what-already-exists-adopt))
 does the first two; three read-only commands (`export`, `diff`, `report`) read the
 live policies.
 
@@ -852,7 +845,7 @@ the quota project as `x-goog-user-project` (resolved from
 `GOOGLE_CLOUD_QUOTA_PROJECT`/`GOOGLE_CLOUD_PROJECT` or the sign-in file's `quota_project_id`).
 Run `gcloud auth application-default login` and set a quota project first.
 
-#### Export current state (`export-organizational-policies`)
+### Export current state (`export-organizational-policies`)
 
 Snapshot the live policies into a Satz pack — one quoted block per constraint, the
 shape the shipped CIS packs use, `parent` written as
@@ -866,7 +859,7 @@ satz export-organizational-policies C0example.satz --customer-organization-id 12
 `use` it from the estate inside a `google_org_policy_policy { … }` block, diff it, or
 run `satz adopt` to import what it describes.
 
-#### Diff desired vs. live (`diff-organizational-policies`)
+### Diff desired vs. live (`diff-organizational-policies`)
 
 ```bash
 # Everything the estate declares (its own blocks and the packs it uses) against live:
@@ -883,7 +876,7 @@ policy at its own parent — is classified: `MISSING (needs activation)` (manage
 `enforce: "TRUE"` vs `true`, `allowed_values` ordering, and `parameters` JSON-string vs
 object so it doesn't report false changes.
 
-#### Report with explanatory text (`report-organizational-policies`)
+### Report with explanatory text (`report-organizational-policies`)
 
 ```bash
 satz report-organizational-policies C0example.satz --scope full --format markdown --out policies.md
@@ -953,7 +946,7 @@ project's body hold the estate's own resources, and a `use` stands at the top le
 file, in `google_folder { … }` or in a resource type map.
 
 The position decides what a used file may hold: resource type maps at the top level, named
-folders in `google_folder { … }`, labelled bodies in a resource type map. A file whose
+folders in `google_folder { … }`, labeled bodies in a resource type map. A file whose
 entries do not fit where its `use` stands is refused, naming the entry. Its `params`,
 `question`s and `claim`s reach the estate from every position and are never written into
 the map the `use` stands in
@@ -982,7 +975,7 @@ its scope in the grant map beside the members (`bucket = …`, `service_account_
 key that cannot be a member is that scope, a member being always `<type>:<value>` or one of
 the two reserved forms `allUsers` / `allAuthenticatedUsers`. It namespaces
 the grant, so two maps pinning two scopes are two grants even with the same member and role.
-One scope per map; repeat the map for the next scope. The labelled-resource form works for
+One scope per map; repeat the map for the next scope. The labeled-resource form works for
 these types too and is the better fit for a single edge.
 
 Every other resource type is position-independent whenever its parent is explicit in the
@@ -1079,7 +1072,7 @@ satz import organizations/123456789012 --generate-unmapped     # …and ask the 
 - `--as <ESTATE>` (live shape): read the scope as that estate's estate account, writing a new file rather than into the estate. `roles/cloudasset.viewer` on an organization satz set up is that account's, so the sweep is refused on your own sign-in; naming the estate binds the account `tofu` applies with. `--into` names an estate already and binds the same way, so the two are refused together. Without either, the sweep reads as you, the signed-in person. `--as` on a local-mode estate, or with `--no-impersonate`, is refused: there is no account to borrow. Either flag sweeps only the estate's own organization or a folder or project inside it, and the run prints as whom it sweeps. Either flag also bills every read of the run to the estate's `infra_project_name` and switches on there any API those reads call that is off (Cloud Asset, Cloud Billing, Cloud Identity, Resource Manager, Organization Policy, Service Usage). An API a resource written inside a project needs and that project has off is added to the project's `project_service` list with its import id and named; `satz plan` switches it on before `tofu` starts.
 - `--customer-shortname <NAME>` (state and live shapes): the customer's short name, which no platform fact carries; it wins over the inference from the leading token of the project and bucket names.
 - `--organization <N>` (state and hcl shapes): the organization the state belongs to. A state names it in a resource (`organizations/<n>`, `org_id`) or in a top-level folder's parent; one that names it nowhere is refused, because `customer_organization_id` is what a folder's parent and an organization grant's `org_id` are written from. Where the state names one too and the two differ, the import is refused naming both. A live sweep reads the organization from its own root and from the assets' ancestors, so the flag is refused there.
-- `--on-collision error|counter` (state and live shapes): a grant one principal holds on two folders or two projects would write one address, because the map form's label is member and role. `error` (the default) refuses the import and names them; `counter` keeps the first in the map form and writes the second and later as labelled resources with a running number (`folderAdmin_alice_2`), one line of output each.
+- `--on-collision error|counter` (state and live shapes): a grant one principal holds on two folders or two projects would write one address, because the map form's label is member and role. `error` (the default) refuses the import and names them; `counter` keeps the first in the map form and writes the second and later as labeled resources with a running number (`folderAdmin_alice_2`), one line of output each.
 - `--generate-unmapped` (live shape): the resources the sweep reports as `unmapped` — a required attribute that is not in the asset data and cannot be derived, data that holds nothing the provider schema knows, a content type or scope no row covers — are handed to the provider instead of being left out. satz writes `<base>-generate/imports.tf` with one `import` block per resource, runs `tofu init` and `tofu plan -generate-config-out=generated.tf` there, and reads the result back through the hcl shape into `<base>-generated.satz`. The id is the asset's relative resource name for every type whose provider id is that name, and a per-type rule for the rest: `google_compute_instance_settings` without the `/InstanceSettings` Cloud Asset appends to a singleton, and `google_dns_managed_zone` and `google_dns_record_set` by the zone's NAME, read off the zone asset the same sweep holds — a record set whose zone the sweep did not read is refused with that reason rather than imported by the number. `<base>` is the file the run is named after: the estate a plain sweep writes (`discovered-generated.satz`), the scope's top-level pack with `--into` (`imported-organizations-123456789012-generated.satz`). With `--into`, what the estate already declares by that live id is named and left out. The child's provider blocks are the estate's own: the run's quota project as `project` and `billing_project` with `user_project_override`, and `impersonate_service_account` where the run is bound to an estate. The generated file is never `use`d from the estate: joining it is one line, and which of it belongs there is a reading decision. What satz cannot write a block for is listed with the reason. The provider reads the resources one at a time and writes what it could read, so a refused id costs that resource and not the run: every resource satz asked for ends with one of four verdicts read off what is on disk — **written** (a block in `generated.tf` no error message of the tool names), **written incomplete** (a block the provider still reported, with its words), **refused** (no block, and an error message of the tool; or a block that holds `null` for an attribute the provider schema requires, which is named and left out of the read-back), **unaccounted for** (neither). A `null` the provider writes is an absent value: the attribute is left out and the block reads back — and `imports.tf` stays for the refused ids to be corrected by hand. `init` failing, and a plan that generated no resource at all, end the run. Refused on the state and hcl shapes.
 - A `.yaml` source is the pre-Satz YAML dialect: it is refused by name, with the release that converts it (see [docs/language.md §12.3](docs/language.md#123-the-pre-satz-yaml-dialect)).
 
@@ -1194,9 +1187,9 @@ the subnet's flow logs do not change.
 
 **Under the Hood:**
 - state: reads `tofu show -json` (file, stdin, or run now); only the types with `import: true` are taken; read-only/computed fields are dropped against the provider schema.
-- live: one Cloud Asset Inventory sweep under the root; needs `cloudasset.assets.searchAllResources`; useful for infrastructure nobody manages with Terraform yet. Only asset types the config maps are seen. Folders are labelled by display name; the built-in `_Default`/`_Required` sinks, service agents' grants, the legacy bucket grants, Google-created service accounts are skipped and listed — each row's `skip:` patterns in `import-config.yaml` say what, and a copy of the table without a pattern imports it. Folders and projects that are no longer ACTIVE, everything inside them and services Service Usage does not report enabled are listed as `not live`; a type whose row says `importable: false` (a service account key) is not swept. The providers' quota project is the first project that enables the Organization Policy and Service Usage APIs (organization-scoped reads are billed to it and fail with 403 elsewhere), and the report names it.
+- live: one Cloud Asset Inventory sweep under the root; needs `cloudasset.assets.searchAllResources`; useful for infrastructure nobody manages with Terraform yet. Only asset types the config maps are seen. Folders are labeled by display name; the built-in `_Default`/`_Required` sinks, service agents' grants, the legacy bucket grants, Google-created service accounts are skipped and listed — each row's `skip:` patterns in `import-config.yaml` say what, and a copy of the table without a pattern imports it. Folders and projects that are no longer ACTIVE, everything inside them and services Service Usage does not report enabled are listed as `not live`; a type whose row says `importable: false` (a service account key) is not swept. The providers' quota project is the first project that enables the Organization Policy and Service Usage APIs (organization-scoped reads are billed to it and fail with 403 elsewhere), and the report names it.
 - every shape: the document is written in the language's forms — one line per grant edge and per service, a single nested block as a block, an organization policy as its bare constraint, the organization referenced as `customer_organization_id` — so the file reads like an estate a person wrote. The `params` block is the vocabulary of the bootstrap params `init` writes, bound from what the signed-in person's identity states (live shape) and what the resources imply: the service account granted organizationAdmin names `svc_iac_account` and `infra_project_name`, that project its folder, versioned bucket and billing account, the members `estate_account_user_group`, the regional resources `default_region`, the leading name token `customer_shortname`. An inferred value carries `// inferred:` with its rule; a value nothing states is left out and reported; every bound literal is referenced wherever the body repeats it.
-- hcl (`satz import ./hcl-dir`): three tiers. A `variable` with a literal `default` is **promoted to a param** — params are Satz's variables, so the imported estate stays re-parameterizable instead of carrying baked-in literals; `var.x` becomes a bare param reference and `"a-${var.x}"` the interpolation `"a-{x}"`. A `locals` entry with a literal value is promoted to a **local value** of the estate, `local.y` read as the bare `y`. A `variable` with no `default` is named in the header and given no value, so `satz transpile` stops with `unknown param` until it is bound — the same gate the source had. A `resource` block of a schema-known type is **translated** when every value is a literal, a promoted param, or a reference to a managed resource (carried verbatim as `${{…}}`, which writes back byte-identically); folders, projects, services and grants are **placed** by the folder/project they reference, so the tree comes back and `customer_organization_id` is inferred. A variable used as the organization (`org_id = var.org_id`, `parent = "organizations/${var.org_id}"`) is bound to `customer_organization_id` — one with no `default` to the organization `--organization` names. A translated resource that names no provider relied on the source's default `google` provider, and what it took from it is carried: the default project as placement, into the imported project whose `project_id` it folds to (through params and templates, `"${var.prefix}${var.org_id}"`), or as the resource's own `project` when no imported project has that id; the region and zone into the estate's `providers` block. A default satz cannot write wraps each resource that relied on it, naming it. A `*_iam_member` whose scope is neither project, folder nor organization — a service account's, a bucket's — becomes the scope-pinned member map (`bucket = …` beside the members, one map per scope), the same rule the live and state shapes write by; a resource naming its project by a literal id that a `google_project` in the input carries is placed under it, as a reference would be. A block whose `count` is `length()` of a promoted list of scalars, and whose every `count.index` reads an entry of THAT list — `var.list[count.index]` or `element(var.list, count.index)` — is **expanded**: one Satz resource per distinct entry, each taking the entry where the source read it, labelled after it (`state_europe_west3`) or by its position when the entry makes no identifier. A list naming one entry twice is one resource; the repeat is folded and the report notes it. Terraform's idiom for "one of these per entry" IS one resource per entry in Satz. Any other `count` — over a list this import cannot resolve, or with a `count.index` that indexes something else — leaves the block verbatim, because half an expansion would be a guess about what the source meant. A `provider` on a resource is kept as the Satz body key of the same name, which writes back as the reference it was, and the estate's own `google.google` is left to the emitter, which writes it on every resource that names no other. A `depends_on` is **dropped** and reported: satz derives a plan's ordering from the estate itself — a grant on a declared service account or group waits for it, the policies on one parent are chained, a resource waits for the services that enable its APIs — and an edge naming a block this import does not carry leaves that block verbatim, because nothing can re-derive it. Everything else — `module`, `data`, `output`, blocks using `for_each`/`dynamic` or a `count` of another shape, function calls, conditionals, groups, memberships, billing grants, authoritative IAM bindings, unknown types, labels that are not identifiers, an alias on a form with no room for one — is carried verbatim inside `hcl trust "imported from <file>:<line>" { … }` and the report says why, per block; a block wrapped because its parent is names the block that started the chain and that block's reason. A translated resource may reference only another translated one: satz writes no address for a verbatim block, so a `${…}` that crosses that boundary, or names an address no block in the import declares, refuses the whole import naming both sides — nothing is written. A promoted declaration that a wrapped block still reads is carried verbatim too, so its `var.x` keeps resolving. An argument written `null` is unset, and is left out. The `terraform` block is dropped with a note; the emitter owns `providers.tf`. A `provider` block is carried verbatim when a block that stays verbatim, or a resource naming it, uses its configuration — the emitter's own providers are all aliased — and dropped otherwise, its row naming what was carried from it. `--wrap-all` wraps everything, `provider` blocks included, and promotes nothing; a `provider` block whose alias the estate declares itself (`google.google`) is the one it cannot carry, and the header names it. Either way the estate creates exactly what the source did: `tofu plan` against the source's state shows no changes. A translated block is not verified: a `${…}` reference is opaque to the compliance plane. Also the way in for `gcloud beta resource-config bulk-export --resource-format=terraform` and `tofu plan -generate-config-out` output — run by hand, or by `satz import <scope> --generate-unmapped`, which runs it for the live resources the sweep could not map.
+- hcl (`satz import ./hcl-dir`): three tiers. A `variable` with a literal `default` is **promoted to a param** — params are Satz's variables, so the imported estate stays re-parameterizable instead of carrying baked-in literals; `var.x` becomes a bare param reference and `"a-${var.x}"` the interpolation `"a-{x}"`. A `locals` entry with a literal value is promoted to a **local value** of the estate, `local.y` read as the bare `y`. A `variable` with no `default` is named in the header and given no value, so `satz transpile` stops with `unknown param` until it is bound — the same gate the source had. A `resource` block of a schema-known type is **translated** when every value is a literal, a promoted param, or a reference to a managed resource (carried verbatim as `${{…}}`, which writes back byte-identically); folders, projects, services and grants are **placed** by the folder/project they reference, so the tree comes back and `customer_organization_id` is inferred. A variable used as the organization (`org_id = var.org_id`, `parent = "organizations/${var.org_id}"`) is bound to `customer_organization_id` — one with no `default` to the organization `--organization` names. A translated resource that names no provider relied on the source's default `google` provider, and what it took from it is carried: the default project as placement, into the imported project whose `project_id` it folds to (through params and templates, `"${var.prefix}${var.org_id}"`), or as the resource's own `project` when no imported project has that id; the region and zone into the estate's `providers` block. A default satz cannot write wraps each resource that relied on it, naming it. A `*_iam_member` whose scope is neither project, folder nor organization — a service account's, a bucket's — becomes the scope-pinned member map (`bucket = …` beside the members, one map per scope), the same rule the live and state shapes write by; a resource naming its project by a literal id that a `google_project` in the input carries is placed under it, as a reference would be. A block whose `count` is `length()` of a promoted list of scalars, and whose every `count.index` reads an entry of THAT list — `var.list[count.index]` or `element(var.list, count.index)` — is **expanded**: one Satz resource per distinct entry, each taking the entry where the source read it, labeled after it (`state_europe_west3`) or by its position when the entry makes no identifier. A list naming one entry twice is one resource; the repeat is folded and the report notes it. Terraform's idiom for "one of these per entry" IS one resource per entry in Satz. Any other `count` — over a list this import cannot resolve, or with a `count.index` that indexes something else — leaves the block verbatim, because half an expansion would be a guess about what the source meant. A `provider` on a resource is kept as the Satz body key of the same name, which writes back as the reference it was, and the estate's own `google.google` is left to the emitter, which writes it on every resource that names no other. A `depends_on` is **dropped** and reported: satz derives a plan's ordering from the estate itself — a grant on a declared service account or group waits for it, the policies on one parent are chained, a resource waits for the services that enable its APIs — and an edge naming a block this import does not carry leaves that block verbatim, because nothing can re-derive it. Everything else — `module`, `data`, `output`, blocks using `for_each`/`dynamic` or a `count` of another shape, function calls, conditionals, groups, memberships, billing grants, authoritative IAM bindings, unknown types, labels that are not identifiers, an alias on a form with no room for one — is carried verbatim inside `hcl trust "imported from <file>:<line>" { … }` and the report says why, per block; a block wrapped because its parent is names the block that started the chain and that block's reason. A translated resource may reference only another translated one: satz writes no address for a verbatim block, so a `${…}` that crosses that boundary, or names an address no block in the import declares, refuses the whole import naming both sides — nothing is written. A promoted declaration that a wrapped block still reads is carried verbatim too, so its `var.x` keeps resolving. An argument written `null` is unset, and is left out. The `terraform` block is dropped with a note; the emitter owns `providers.tf`. A `provider` block is carried verbatim when a block that stays verbatim, or a resource naming it, uses its configuration — the emitter's own providers are all aliased — and dropped otherwise, its row naming what was carried from it. `--wrap-all` wraps everything, `provider` blocks included, and promotes nothing; a `provider` block whose alias the estate declares itself (`google.google`) is the one it cannot carry, and the header names it. Either way the estate creates exactly what the source did: `tofu plan` against the source's state shows no changes. A translated block is not verified: a `${…}` reference is opaque to the compliance plane. Also the way in for `gcloud beta resource-config bulk-export --resource-format=terraform` and `tofu plan -generate-config-out` output — run by hand, or by `satz import <scope> --generate-unmapped`, which runs it for the live resources the sweep could not map.
 
 ### Update Schemas (`update-schema`)
 Refresh local provider schemas to get the latest resource definitions.
@@ -1231,9 +1224,9 @@ satz get-presets --pristine-dir ~/src/satz/presets   # skip the download
 - GitHub's unauthenticated quota is 60 requests/hour and is shared with `self-update`. Set `GITHUB_TOKEN` to raise it, or pass `--pristine-dir` to skip the network entirely; exhaustion is reported as a rate limit with the wait, not as a parse error. See [docs/workflows.md](docs/workflows.md#when-upstream-stops-answering-the-github-quota).
 - Then decides per file: **missing** → installed; **identical** → skipped; **differs but the estate does not use it** → refreshed; **differs and the estate USES it** → **refused**, naming `merge-presets` / `merge-presets --adopt <stem>` instead. A changed pack the estate uses changes the organization; `merge-presets` reports that change before any `tofu plan`. `--force` overwrites anyway, listing each in-use pack as it does.
 - `X.local.*` files have no upstream counterpart, so nothing here can touch them.
-- A pack the library **moved** is installed at its new path like any missing file. `get-presets` leaves the copy at the old path, a `.local.satz` fork and a `.diff.satz` delta beside it, and the estate's `use` lines as they are: a `use` of the old path is refused naming the new one and the edit — see [docs/workflows.md](docs/workflows.md#when-a-release-moves-a-pack). Once the estate no longer uses the old path, `merge-presets` removes the copy there and its `.diff.satz`, and keeps the fork.
+- A pack the library **moved** is installed at its new path like any missing file. `get-presets` leaves the copy at the old path, a `.local.satz` fork and a `.diff.satz` delta beside it, and the estate's `use` lines as they are: a `use` of the old path is refused naming the new one and the edit — see [docs/workflows.md](docs/workflows.md#when-a-release-moves-a-pack). Once the estate does not use the old path, `merge-presets` removes the copy there and its `.diff.satz`, and keeps the fork.
 
-### The decisions sheet (`questions --format markdown`)
+### The decisions sheet (`questions`)
 
 Every decision the estate rests on, as one page a customer can read: what was asked,
 what it is set to, whether that was **chosen for this estate** or taken as offered, and
@@ -1264,7 +1257,7 @@ One table per pack, opened by that pack's own description, in the estate's order
    satz questions C0example.satz --format xlsx --out decisions.xlsx
    ```
    `xlsx` is a format like any other, so the workbook a customer fills in and returns is
-   chosen the same way the sheet is — one invocation, one artefact.
+   chosen the same way the sheet is — one invocation, one artifact.
 2. **After the apply, as documentation** — the same command against the applied estate
    is the record of what was decided and why, with the cost of reversing each choice
    already written down. Regenerate it after any estate change and keep it beside the
@@ -1339,7 +1332,7 @@ witnesses are written and one of them does the opposite of what the claim says �
 (no IaC witness possible). Exit code is non-zero on unmet/broken/contradicted, so it
 gates CI — deviations are disclosed decisions and do not fail it.
 
-### Adopting what already exists (`adopt`, brownfield)
+### Adopting what already exists (`adopt`)
 
 A first `apply` against an organization that already has folders, groups, organization
 policies or a state bucket fails one resource at a time with `409 … already
@@ -1816,10 +1809,10 @@ satz self-update --check-only
 satz self-update --no-open-readme
 ```
 
-**Self-update options:** `--no-open-readme` (do not open the documentation site after installing), `--check-only`, `--skip-checksum`. The program can also check for updates on start-up (`self_update_frequency` in the global settings).
+**Self-update options:** `--no-open-readme`, `--check-only`, `--skip-checksum`. satz also checks for updates on normal runs, as `self_update_frequency` says ([User settings](#user-settings-configsatzsatztoml)).
 
 **Under the Hood:**
-- Fetches the latest release from the GitHub API and compares versions. When a newer version is available it downloads `satz-installer.sh` and `satz-installer.sh.sha256` from that same release, verifies the SHA-256 digest, and only then runs the installer. A checksum mismatch aborts; a release without the sidecar aborts too, unless you pass `--skip-checksum`. The installer verifies the archive it downloads with `sha256sum`: where that command is missing (macOS before 14) and `shasum` is present, `self-update` puts a `sha256sum` that runs `shasum -a 256` first on the installer's PATH; with neither it refuses, unless `--skip-checksum`. The documented `curl … | sh` install has no such shim, and there the installer prints that it skipped the check. On success, prints the documentation URL and opens it unless `--no-open-readme` is given.
+- Fetches the latest release from the GitHub API and compares versions. When a newer version is available it downloads `satz-installer.sh` and `satz-installer.sh.sha256` from that same release, verifies the SHA-256 digest, and only then runs the installer. A checksum mismatch aborts; a release without the sidecar aborts too, unless you pass `--skip-checksum`. The installer verifies the archive it downloads with `sha256sum`: where that command is missing (macOS 13 and older) and `shasum` is present, `self-update` puts a `sha256sum` that runs `shasum -a 256` first on the installer's PATH; with neither it refuses, unless `--skip-checksum`. The `curl … | sh` install has no such shim ([Installation](#installation)).
 
 ### Open the documentation (`open-readme`)
 
@@ -1839,7 +1832,7 @@ The shell argument is optional: when omitted it is auto-detected from `$SHELL`
 `completion` with no shell also auto-installs the script.
 
 ```bash
-# Easiest: detect the shell from $SHELL; on macOS this also installs
+# Detect the shell from $SHELL; on macOS this also installs
 satz completion
 
 # Print completion script to stdout and add to shell config manually
@@ -2010,7 +2003,7 @@ Three things are decided for you, and each is why the command exists:
   want the client to run: a binary in `target/release` names itself, and so writes a
   configuration that starts that build.
 - **The root** is the estate's own directory — the one holding its `config.toml`,
-  `satz/`, `presets/` and `schemas/` — canonicalised, because the client starts the
+  `satz/`, `presets/` and `schemas/` — canonicalized, because the client starts the
   server from a working directory of its own. One server serves everything under that
   root, and a call opens an estate inside it.
 - **The ceiling** is always written out, whatever `--allow` says and even when it says
@@ -2188,7 +2181,7 @@ decisions, with the alternatives and what each would have cost, are in
 There are two separate configuration concepts:
 
 1. **Project config** (`config.toml`) — per-project paths and provider settings (see below).
-2. **User settings** (`~/.config/satz/satz.toml`) — user-level program behavior (e.g. update checks); see [Global Options → User settings](#global-options).
+2. **User settings** (`~/.config/satz/satz.toml`) — user-level program behavior (e.g. update checks); see [User settings](#user-settings-configsatzsatztoml).
 
 ### Project config (config.toml)
 
@@ -2205,9 +2198,11 @@ Per-project settings are read from **`config.toml`** in the project root (or the
 | `include_dirs` | `[".", "satz"]` | Search paths for `use`d packs |
 | `tf_tool` | `"tofu"` | The OpenTofu/Terraform binary satz runs (schemas, `plan`, `apply`) |
 | `google_providers` | `["google", "google-beta"]` | List of Google providers |
+| `aws_providers`, `azure_providers`, `alibaba_providers` | `[]` | The providers of the other clouds whose schemas `update-schema` fetches; `init --providers` writes them |
 | `provider_version` | `"7.14.1"` | Provider version to use |
 | `auto_explode` | `["google_project_service", ".*_iam_member"]` | Resources that use compact explosion |
 | `validation_level` | `"warn"` | Validation level for mandatory parameters |
+| `import_config` | none: `import-config.yaml` in `presets_dir` | The import configuration `import` and `adopt` read; `import --import-config` names another for one run |
 | `[[silence]]` | none | Messages this estate leaves out of its printed output: `kind`, optional `subject`, mandatory `reason`. Managed by `satz silence add`; see [Silencing a message](#silencing-a-message-silence). |
 | `[[pack_source]]` | none | The pack sources workload packs are fetched from besides the built-in `satz`: `name`, and `github` (`owner/repository`, with optional `ref` and `path`) or `dir` (a folder, relative to `config.toml`). Managed by `satz pack-source`; see [The pack sources](docs/workflows.md#the-pack-sources). |
 | `[preset_library]` | none: satz's library | The one preset library that replaces satz's for `get-presets`, `merge-presets` and `check-presets`: `github` (`owner/repository`, with optional `ref`) or `dir` (a folder, relative to `config.toml`); the library is its `presets/`. See [Keeping presets current](docs/workflows.md#keeping-presets-current). |
@@ -2218,6 +2213,19 @@ Per-project settings are read from **`config.toml`** in the project root (or the
 |------|-------------|
 | `~/.config/satz/satz.toml` | User parameters (e.g. `self_update_frequency`). Created on first run with defaults. |
 | `config.toml` | Project config (paths, providers). Per project; use `--config` to override path. |
+
+### Environment variables
+
+| Variable | Read by | For |
+|----------|---------|-----|
+| `GOOGLE_APPLICATION_CREDENTIALS` | every command that calls Google | the sign-in file, before the well-known path ([Which identity a command runs as](#which-identity-a-command-runs-as)) |
+| `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_CLOUD_PROJECT` | the organization policy commands | the quota project, before the sign-in file's `quota_project_id` |
+| `GITHUB_TOKEN` | every request to the GitHub API: `get-presets`, `merge-presets`, `check-presets`, `self-update`, the pack sources | an authenticated request, whose quota is higher than the unauthenticated 60 requests an hour |
+| `SATZ_SILENCE` | every command | the selectors of `--silence`, comma-separated |
+| `SHELL` | `completion` without a shell | the shell to write the script for |
+| `HOME`, on Windows `USERPROFILE` | every command | where `.config/satz/satz.toml` is |
+| `APPDATA` | `mcp-config --client claude-desktop` on Windows | where the client's configuration file is |
+| `PATH`, on Windows `PATHEXT` | `scan`, `run-actions`, `self-update` | finding `checkov`, `uvx`, `uv` and `sha256sum` |
 
 ## Schema Validation
 
@@ -2456,9 +2464,8 @@ satz generate-migration mapping.yaml --output migrate.sh
 ```bash
 cargo build --release                              # build
 cargo run -- --config config.toml transpile C0example.satz   # run a command
-cargo test --workspace                             # run unit tests (all crates)
+cargo test --workspace                             # run unit tests (all crates); UPDATE_CORPUS=1 rewrites the corpus snapshots
 cargo fmt && cargo clippy --workspace --all-targets  # format + lint
-cargo install --path .                             # install the release binary (see Installation)
 ```
 
 ### Skills beside satz
@@ -2526,7 +2533,7 @@ renamed command or flag, an input format no longer read, an emission change that
 moves a plan. Every other release is `patch`. An upgrade across a minor version
 brings estate work; an upgrade across patches does not.
 
-`cargo-release` (config in `release.toml`) bumps `Cargo.toml`, commits `version bump`, tags `vX.Y.Z` and pushes commit and tag. The tag runs `.github/workflows/release.yml`: build the four targets (macOS on Apple silicon, Linux on x86_64 and ARM64, Windows on x86_64; ADR 0029), each archive carrying `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.md` and the README, create the GitHub release with archives, `sha256.sum`, `satz-installer.sh` and `satz-installer.ps1`, then the `attach-checksum` post-announce job (`dist-workspace.toml`, `.github/workflows/attach-checksum.yml`) uploads `satz-installer.sh.sha256` — the sidecar `self-update` verifies against — and `satz-installer.ps1.sha256`. The `check-release-assets` post-announce job (`.github/workflows/check-release-assets.yml`, `scripts/check-release-assets.sh`) attaches the `dist-manifest.json` the run built when the `host` job did not — cargo-dist's `host` job downloads the run's artifacts half a second after uploading that one, and the listing does not always hold it yet — then lists the release's files with `gh release view` and fails the run, naming each missing file, when the release lacks one the run's cargo-dist manifest plans — every artifact of `releases[].artifacts`, so the list follows the targets and installers of `dist-workspace.toml` — or `dist-manifest.json`, which the `host` job attaches beside them. `prune-releases.yml` afterwards keeps the five newest releases, and the `prune-artifacts` post-announce job (`.github/workflows/prune-artifacts.yml`) deletes the artifacts that run uploaded, all but `artifacts-dist-manifest`, a few kilobytes `check-release-assets` reads. Those are only cargo-dist's transport between its own jobs — each target's build goes up, the installer job pulls them all down, `host` pulls them down again to attach them — so once the release exists they are a second copy of the payload, and unlike release assets they count against the Actions storage quota for 90 days. A full multi-platform payload per release kills a 500 MB quota in four releases, and then every workflow in the account fails on artifact upload. `retention-days` cannot be set on those uploads instead: they are steps of `release.yml`, which cargo-dist generates from `dist-workspace.toml`, and the next `dist generate` would drop the line. A release that broke before announcing keeps its artifacts, so it can still be debugged.
+`cargo-release` (config in `release.toml`) bumps `Cargo.toml`, commits `version bump`, tags `vX.Y.Z` and pushes commit and tag. The tag runs `.github/workflows/release.yml`: build the four targets (macOS on Apple silicon, Linux on x86_64 and ARM64, Windows on x86_64; ADR 0029), each archive carrying `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.md` and the README, create the GitHub release with archives, `sha256.sum`, `satz-installer.sh` and `satz-installer.ps1`, then the `attach-checksum` post-announce job (`dist-workspace.toml`, `.github/workflows/attach-checksum.yml`) uploads `satz-installer.sh.sha256` — the sidecar `self-update` verifies against — and `satz-installer.ps1.sha256`. The `check-release-assets` post-announce job (`.github/workflows/check-release-assets.yml`, `scripts/check-release-assets.sh`) attaches the `dist-manifest.json` the run built when the `host` job did not — the `host` job lists the run's artifacts right after uploading that one, and a listing without it attaches none — then lists the release's files with `gh release view` and fails the run, naming each missing file, when the release lacks one the run's cargo-dist manifest plans — every artifact of `releases[].artifacts`, so the list follows the targets and installers of `dist-workspace.toml` — or `dist-manifest.json`, which the `host` job attaches beside them. `prune-releases.yml` afterwards keeps the five newest releases, and the `prune-artifacts` post-announce job (`.github/workflows/prune-artifacts.yml`) deletes the artifacts that run uploaded, all but `artifacts-dist-manifest`, a few kilobytes `check-release-assets` reads. Those are only cargo-dist's transport between its own jobs — each target's build goes up, the installer job pulls them all down, `host` pulls them down again to attach them — so once the release exists they are a second copy of the payload, and unlike release assets they count against the Actions storage quota for 90 days. A full multi-platform payload per release fills a 500 MB quota in four releases, and a full quota fails every artifact upload in the account. `retention-days` cannot be set on those uploads instead: they are steps of `release.yml`, which cargo-dist generates from `dist-workspace.toml`, and `dist generate` writes that file whole. A release that broke before announcing keeps its artifacts, so it can still be debugged.
 
 `release.yml` is generated, so it is never edited by hand: change `dist-workspace.toml`, run `dist generate`, and commit both. The `release-workflow` job of `.github/workflows/smoke.yml` installs the version `cargo-dist-version` names and runs `dist generate --check` on every pull request and every push to `main`; it fails, printing the diff, when `release.yml` is not what `dist-workspace.toml` generates — a hand-edited line, or a `dist-workspace.toml` change committed without regenerating. A `dist-workspace.toml` change that does not reach the workflow file, such as the `targets` list the `plan` job computes at run time, leaves the check green. The local `dist` must be the version `cargo-dist-version` names — a different one fails the check naming both versions; `dist selfupdate` moves it.
 

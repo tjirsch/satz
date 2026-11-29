@@ -33,11 +33,12 @@ else is discovered from the customer folder: the organization's repository
 │   ├── config.toml                           `yaml_dir` names the estate directory; absent = `satz/`
 │   ├── satz/ (or yaml/)                      <id>.satz, the estate; requests/<project>.satz, vendored request files
 │   ├── hcl/                                  generated HCL code (report-compliance's Checkov runs here)
-│   ├── interfaces/{common,<project>}/<iface>/ generated: README.md, hcl/, satz/interface.satz per interface
+│   ├── interfaces/outgoing/{common,<folder>}/<iface>/ generated: README.md, hcl/, satz/interface.satz per interface
 │   └── presets/ schemas/ evidence/
 ├── <workload repository>/  (zero or more)    a WORKLOAD beside the estate, one of two kinds:
 │     satz — config.toml + <yaml_dir>/<project>.satz with a `use "…/interface.satz"` line, its own
-│            hcl/, schemas/ and vendor/<project>/ (the interfaces it took from the estate); its own
+│            hcl/, schemas/ and interfaces/incoming/<folder>/ (the interface folders it copied from the
+│            organization's estate, `satz copy-interfaces`); its own
 │            estate account and state
 │     hcl  — a directory of .tf files reading `module.satz.<export>` (a Terraform-only team), no config.toml
 │     anything else beside the repo (documents, pdfs) is not a workload
@@ -74,7 +75,8 @@ scripts need `uv run --with openpyxl --with python-docx --with pyyaml python3 <s
 2. Tools: `prowler --version` (5.x), `satz --version`, `checkov --version`, `gcloud auth list`.
    Missing tools: `uv tool install prowler`, `uv tool install checkov`; satz via its installer.
 3. Identity: `cd <estate_repo> && satz --config . whoami <estate>.satz` must print
-   `runs as: <iac-sa> — may impersonate` and `quota project … reachable`. If the signed-in person belongs to
+   `runs as:     <estate account> — impersonated by <you>, checked: allowed` and
+   `quota project: <project> — reachable`. If the signed-in person belongs to
    another customer, STOP and ask the user to switch (`gcloud auth application-default login`);
    never scan one customer signed in as another customer — the scan would fail late, after
    an hour, and the manifest would name the wrong identity.
@@ -219,6 +221,4 @@ names into chat beyond what the user needs to judge the result.
   `gcloud services list --enabled --project=<p> | grep dataproc`).
 - `satz report-compliance` refuses the identity → the signed-in person is not allowed to impersonate the estate account;
   the user has to fix membership in `svc-iac-users`, you cannot.
-- Dossier titles in satz's own `remediation-plan` all identical → known satz defect with Prowler 5
-  OCSF field names; this skill reads the OCSF directly and does not need that command.
 - More lessons: `references/lessons.md`.

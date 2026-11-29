@@ -1,14 +1,14 @@
 # satz changelog
 
-What a satz release refuses that the release before it compiled, with the edit that
+What a satz release refuses that the release before it transpiled, with the edit that
 satisfies it, and one row per pack version: the history of [the library](README.md).
 A change that refuses a form an estate may hold adds its entry under Breaking changes,
 and a pack's version bump adds its row under Changelog, in the same change;
-`satz doc-packs` reads the table and refuses a version with no row.
+`satz doc-presets` reads the table and refuses a version with no row.
 
 ## Breaking changes
 
-What a satz release refuses that the release before it compiled, and the edit that
+What a satz release refuses that the release before it transpiled, and the edit that
 satisfies it. Newest first. Each entry says what is refused, how to find it in an
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.

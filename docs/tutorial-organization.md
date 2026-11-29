@@ -58,11 +58,11 @@ It writes:
 | file | what |
 |---|---|
 | `config.toml` | where the estate, the generated HCL code, the interfaces, the schemas and the presets live |
-| `satz/C0example.satz` | the estate: its `params { }`; `use "presets/estate-core.satz"`, the pack that declares the bootstrap params with their questions; the providers, the estate account user group and the estate account, the infrastructure folder with the infrastructure project and the state bucket in it, the `Workloads` folder and what the estate publishes (`export "workload_folder"`, `export "infra_folder"`); and the pack menu — one commented `use "presets/…" when <gate>` line per pack of the library, under the phase it can be adopted in |
+| `satz/C0example.satz` | the estate: its `params { }`; `use "presets/estate-core.satz"`, the pack that declares the bootstrap params with their questions; the providers, the estate account user group and the estate account, the infrastructure folder with the infrastructure project and the state bucket in it, the workload folder (`Workloads`) and what the estate publishes (`export "workload_folder"`, `export "infra_folder"`); and the pack menu — one commented `use "presets/…" when <gate>` line per pack of the library, under the phase it can be adopted in |
 | `presets/` | the library, with its pack graph |
 | `schemas/` | the provider schemas every resource key is checked against, read from the provider through `tofu init` |
 | `hcl/` | empty: where the HCL goes |
-| `.gitignore` | what is generated and what is private |
+| `.gitignore` | `tofu`'s working directory `.terraform/`, the state files and `schemas/` |
 
 Open `satz/C0example.satz`. Two things to read: the `params { }` block, which binds
 every bootstrap value by name and is the one place a value is changed; and the resources
@@ -151,10 +151,23 @@ satz interview C0example.satz
 satz presets C0example.satz --format text --out -
 ```
 
-Answer the model (`S1`, the five admin groups) and the recommended packs with their
-defaults, or run `satz interview C0example.satz --accept-defaults` and read `packs` for
-what is on: the pack, its gate's answer, its line, what it needs and what needs it. A
-yes switches the pack's line on, so the estate's file is the record of every choice.
+The interview opens by offering every default at once; answer `n` to go through the
+twenty questions, each with its default in brackets. Take the model — `1`, S1, the five
+admin groups — and answer `n` to the five packs the map proposes with a yes: the CIS
+baseline (`use_cis_baseline`), the audit logsink (`use_audit_logsink`), the central alerts
+(`use_central_alerts`), the billing permissions (`use_billing_permissions`) and the
+essential contact (`use_essential_contacts`). The CIS baseline goes in below with a plan
+of its own, and each of the other four the same way, by its gate. A yes switches the pack's line on, so the estate's file is the record of every
+choice, and opens the questions that pack declares: the model's are the five groups'
+names, asked in the same run. The interview ends with `complete — every question is
+answered`, and `presets` lists what is on: the pack, its line, its gate's answer, what it
+needs and what needs it.
+
+`satz interview C0example.satz --accept-defaults` answers without asking, and its
+defaults switch the model and all five proposed packs on in one run, and with the CIS
+baseline two of its extensions. Each run answers the questions that are open when it
+starts and names the ones its answers opened; three runs end with `complete`. The plan
+that follows holds all of them at once.
 
 Each pack is its own plan and apply, in the order the menu writes them — the security
 groups before anything that grants to them:
@@ -179,17 +192,23 @@ apply. Switch it on and read what it asks for first:
 
 ```bash
 satz add-preset C0example.satz use_cis_baseline
+satz interview C0example.satz --accept-defaults
+satz interview C0example.satz --accept-defaults
 satz adopt C0example.satz --execute --import
 satz transpile C0example.satz --plan
 satz transpile C0example.satz --apply
 ```
 
-`add-preset` binds the gate and activates the line; the pack's notice says why `adopt`
-comes first — Google sets some of these policies on every new organization, and an apply
-that creates a policy that exists stops on `409 POLICY_ALREADY_EXISTS`. `adopt` resolves
-what is already there, writes its ids into the estate as `"import-id"`, so the plan
-imports instead of creating, and binds `cis_baseline_adopted = true`, which every command
-that writes to the organization refuses to run without. A pack that needs a role the estate account does not hold
+`add-preset` binds the gate, activates the line and names the questions the baseline
+opened; `interview --accept-defaults` answers them with the library's defaults, in two
+runs, and switches two of the baseline's extensions on with them — DNS query logging and
+the admin ports closed to the internet. The pack's notice says why `adopt` comes next —
+Google sets some of these policies on every new organization, and an apply that creates
+a policy that exists stops on `409 POLICY_ALREADY_EXISTS`. `adopt --execute --import`
+resolves what is already there, imports it into the state, so the plan holds no create
+for a policy that exists, and binds `cis_baseline_adopted = true` and
+`cis_dns_logging_adopted = true`, which every command that writes to the organization
+refuses to run without. A pack that needs a role the estate account does not hold
 yet is named by the transpile; `satz update-prerequisites C0example.satz` writes the grant,
 and the apply creates the grant and what needs it.
 
@@ -203,7 +222,7 @@ satz report-compliance cis-gcp-5.0 C0example.satz --format markdown --out eviden
 `require` judges the declared estate — which controls the packs claim and whether every
 witness they name is written; `report-compliance` verifies the witnesses live, compares
 each organization policy by value, and writes the report with its append-only evidence
-history into `evidence/`, beside the estate and git-ignored.
+history into `evidence/`, beside the estate.
 
 ## 6. What the organization publishes
 
@@ -234,7 +253,7 @@ The next tutorial says which is for whom and walks both.
 | the estate | `satz/C0example.satz`, the one file every change goes through, in your repository |
 | the state | `gs://acme-infra-001-state`, read and written as the estate account |
 | the estate account | `svc-iac-001@acme-infra-001.iam.gserviceaccount.com`, impersonated by the members of `svc-iac-users@example.com` |
-| the organization | the infrastructure folder with its project and bucket, the `Workloads` folder, the five S1 groups and their roles, the CIS baseline's policies |
+| the organization | the infrastructure folder with its project and bucket, the workload folder (`Workloads`), the five S1 groups and their roles, the CIS baseline's policies |
 | what it publishes | `interfaces/outgoing/common/`, taken whole by every workload estate beside it |
 
 | the next change | edit the file, `satz transpile C0example.satz --plan`, read, `--apply` |

@@ -93,8 +93,8 @@ Nothing declares a tier.
 **Names:** a pack's id is its file name, `-` written `_`: `cis/cmek.satz` is `pack cmek`.
 The folder says where a pack lives, the groups file its topic, and the id keys the
 changelog and names the page, so it is unique. `satz doc-presets` and `satz review-preset`
-refuse any other id; the ids that predate the rule are named in `LEGACY_PACK_IDS`
-(`src/doc_packs.rs`) until their rename, and a row whose pack conforms is refused.
+refuse any other id; the ids that do not follow the rule are named in `LEGACY_PACK_IDS`
+(`src/doc_packs.rs`), and a row whose pack conforms is refused.
 
 ## Estate map and core
 
@@ -250,7 +250,7 @@ offers `acme-infra-001`. See [satz interview](../docs/interview.md).
 
 ### security-group-models/
 
-**This is where STANDING authority is modelled** — who administers projects, networks,
+**This is where STANDING authority is modeled** — who administers projects, networks,
 guardrails, billing, organization-wide and continuously. Its counterpart is
 [exemptions/](#exemptions), which says who may make a narrow, named EXCEPTION to a
 control this authority set, without holding this authority. The two stay apart:
@@ -1173,7 +1173,7 @@ recipient; `notification_channels = []` passes CIS and notifies nobody.
 ### essential-contacts-organization.satz
 
 One organization-level Essential Contact subscribed to ALL notification categories.
-A bare list of labelled contacts: use it inside the resource map. Its `params` and its
+A bare list of labeled contacts: use it inside the resource map. Its `params` and its
 `question` reach the estate from there; the map receives the contacts alone.
 
 **Use:**
@@ -2307,7 +2307,7 @@ declares: glob patterns (`*`) over the resource's own name — a sink's `_Defaul
 service account's email — or, on an IAM row, over the member (`serviceAccount:service-*@gcp-sa-*.iam.gserviceaccount.com`,
 `deleted:*`). A match is skipped and listed under its pattern, never dropped in
 silence; a copy of the table without the pattern imports it. A key the row does not
-know is refused at load, so a misspelt field never passes as an empty one.
+know is refused at load, so a misspelled field never passes as an empty one.
 
 `cai-asset-types.txt` beside it is Google's published list of Cloud Asset Inventory
 resource types (dated in its header); `scripts/update_import_config.py --cai-types`

@@ -77,9 +77,9 @@ resource is in both, and the workload estate imports nothing the organization cr
 
 The procedure, in order:
 
-![A swimlane of the procedure, the organization's team on the left and the workload's team on the right, each step numbered by its section: the workload's team writes the pack pair, finds the roles and makes the delegation pack reachable; the delegation pack crosses to the organization's team, which fetches it, reviews it, writes the named use, plans and applies, and copies the interface folders; the folders cross back, and the workload's team takes them in, signs in, plans and applies as the delegation's estate account. A dashed arrow from the last step back to finding the roles is section 7: a role is missing, so a new version of the delegation pack](delegated-workload-sequence.svg)
+![A swimlane of the procedure, the organization's team on the left and the workload's team on the right, each step numbered by its section: the workload's team writes the pack pair, finds the roles and makes the delegation pack reachable; the delegation pack crosses to the organization's team, which fetches it, reads it, writes the named use, reviews, plans and applies, and passes the interface folders on; the folders cross back, and the workload's team takes them in with satz copy-interfaces, signs in, plans and applies as the delegation's estate account. A dashed arrow from the last step back to finding the roles is section 7: a role is missing, so a new version of the delegation pack](delegated-workload-sequence.svg)
 
-A dashed box is a step people do: a review, a copy, a sign-in. A solid box is a step done
+A dashed box is a step people do: a reading, a hand-over, a sign-in. A solid box is a step done
 with satz, in the terminal or in satz-studio. The two crossings are the pack source and the
 copy of the interface folders.
 
@@ -244,10 +244,12 @@ google_pubsub_topic {
 
 **Stand-in interface folders.** The workload estate is developed before the organization
 has applied anything. `test-organization/` is an organization's estate of example values —
-`satz init` and `satz get-presets` write one, as in [an organization from
-scratch](tutorial-organization.md) — with `presets/delegation.satz` switched on (`satz
-add-preset C0example.satz use_delegation`) and the line and values the organization's team
-will write (section 4). Its `config.toml` names the repository's packs folder, `packs_dir =
+`satz init --interview` writes one with the preset library, as in [an organization from
+scratch](tutorial-organization.md) — with the estate map and then `presets/delegation.satz`
+switched on (`satz add-preset C0example.satz presets/estate-map.satz`, then `satz
+add-preset C0example.satz use_delegation`: the delegation needs the map, and is refused
+while the map is off) and the line and values the organization's team will write
+(section 4). Its `config.toml` names the repository's packs folder, `packs_dir =
 "../packs"`, and the repository's top in `include_dirs`, `include_dirs = [".", "satz",
 ".."]`, so `use "packs/catalog-delegation.satz"` reaches the pack. Its transpile
 writes the two interface folders, and `satz init --from` writes the workload estate from
@@ -368,8 +370,8 @@ declare `shared`, each with the path that reaches it from there.
 
 ## 4. The organization's team takes it in
 
-**What to do:** add the pack source, fetch the pack, review it, switch the base on, write the
-named use and its values, plan, read, apply.
+**What to do:** add the pack source, fetch the pack, switch the base on, write the named
+use and its values, review the pack, plan, read, apply.
 
 **The source and the fetch.** Once per source, then once per pack:
 
@@ -393,16 +395,6 @@ In satz-studio: Packs, the **Pack sources** card, **Manage**, **Add a source…*
 then **GitHub repository** with the repository, an optional branch or tag and folder, or
 **Folder** with **Choose a folder…** — and **Add**. Choosing the source in the same dialog
 lists its packs against the open estate; **Fetch** on the pack's row runs `get-pack`.
-
-**The review.** The delegation pack is what the organization's team signs for: every
-resource it creates and every role it grants is created and granted by the organization's
-estate account, in the organization's state. Read it as a change to the organization — the
-project, where it is created, the roles and that each stands on the project alone, the
-APIs of the delegation — and judge it inside the estate:
-
-```bash
-satz review-pack packs/catalog-delegation.satz --against satz/C0example.satz --format text --out -
-```
 
 **The base.** The pack's grants name the delegation's estate account, which
 `presets/delegation.satz` writes, so that preset is switched on once per estate:
@@ -433,8 +425,20 @@ The values may instead be answered: `satz interview C0example.satz` asks each qu
 the pack once per use, as `books.catalog_name`, under the heading
 `books — packs/catalog-delegation.satz`, and writes the answer. In satz-studio the same
 questions are in Decisions, under that heading; the `use … named` line is written in the
-estate file itself, since **Add to the estate** on a pack's row writes a `use` line without
-a name.
+estate file itself: Packs shows the line a pack is used with, and satz-studio writes no
+`use` line.
+
+**The review.** The delegation pack is what the organization's team signs for: every
+resource it creates and every role it grants is created and granted by the organization's
+estate account, in the organization's state. Read it as a change to the organization — the
+project, where it is created, the roles and that each stands on the project alone, the
+APIs of the delegation — and judge it inside the estate, once the estate's `use … named`
+line stands: the review reads what the estate writes from the pack, and an estate that
+does not use it is told so and the pack does not clear the bar.
+
+```bash
+satz review-pack packs/catalog-delegation.satz --against satz/C0example.satz --format text --out -
+```
 
 **Plan, read, apply.**
 
@@ -458,8 +462,7 @@ For the use `books` the plan adds:
 Creating the group needs the Groups Admin role in the Google admin console for the
 organization's estate account, which `satz update-prerequisites` names; an estate the `init`
 template wrote holds it already, and an estate on the customer's own groups assigns it once,
-in the admin console. A group that exists in the directory already — created by
-hand for an earlier version of the delegation — is imported once, before the apply, so the
+in the admin console. A group that exists in the directory already is imported once, before the apply, so the
 plan does not create it a second time:
 
 ```bash
@@ -494,7 +497,7 @@ Every transpile writes `interfaces/outgoing/` beside the estate, whole:
 
 | folder | what it holds |
 |---|---|
-| `interfaces/outgoing/delegation-books/` | the delegation: `infrastructure_project_id`, `estate_account`, `estate_account_id`, `state_bucket`, `estate_account_user_group`, `billing_account`, `delegated_apis`, `delegated_billing_roles` |
+| `interfaces/outgoing/delegation-books/` | the delegation: `infrastructure_project_id`, `estate_account`, `estate_account_id`, `state_bucket`, `estate_account_user_group`, `account_group_roles`, `billing_account`, `delegated_billing_roles`, `delegated_apis` |
 | `interfaces/outgoing/books-project/` | the use's interface: `project_id`, `delegated_project_roles` |
 
 The organization's `interfaces/outgoing/books-project/` is the workload repository's
@@ -691,8 +694,8 @@ list already holds, writes the entry into `params { }` and keeps it only when th
 transpiles. More APIs and billing roles are fields of the delegation's entry, a list stated
 whole: `apis=cloudbilling.googleapis.com,…,pubsub.googleapis.com`. A budget is
 `budgets=true` on the entry, after `satz add-preset C0example.satz use_delegated_budgets`.
-In satz-studio: Presets to switch the packs on, Estate → Interfaces to add an entry —
-**Add** on the list, a form of its declared fields. Then plan, read, apply, as in section 4.
+In satz-studio: Presets to switch the packs on, Estate → Params or Estate → Interfaces to
+add an entry — **Add entry** on the list's table, a form of its declared fields. Then plan, read, apply, as in section 4.
 
 The transpile writes `interfaces/outgoing/delegation-payments/` and
 `interfaces/outgoing/payments/`, which are copied to the workload's team as in section 5;
@@ -718,8 +721,9 @@ params {
 satz check-request payments_request.satz C0example.satz
 ```
 
-[Workload estates beside the organization](tutorial-projects.md) walks this route with every
-file.
+[Workflows: delegating a project, and a workload estate on satz](workflows.md#delegating-a-project-and-a-workload-estate-on-satz)
+says what the check holds the file to and how the file reaches the organization's
+repository.
 
 ## 9. Who does what
 

@@ -1,6 +1,6 @@
 # 0092 — the interfaces folder has an outgoing and an incoming half
 
-- **Status:** accepted
+- **Status:** accepted; narrowed by [ADR 0111](0111-a-workload-estate-copies-the-interface-folders-it-reads.md) — a transpile never writes `incoming/`, `satz copy-interfaces` does
 - **Date:** 2026-11-12
 
 ## Context

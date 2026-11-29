@@ -1,6 +1,6 @@
 # 0023 — one command for every prerequisite, and the compiler orders the services
 
-- **Status:** accepted; supersedes the `iac-roles` command of ADR-0009; its billing rule is refined by ADR-0059 (a per-project provider alias bills to its own project)
+- **Status:** accepted; supersedes the `iac-roles` command of ADR-0009; its billing rule is refined by ADR-0059 (a per-project provider alias bills to its own project); the APIs are judged on each project a provider bills to (ADR-0072)
 - **Date:** 2026-09-15
 - **Shipped in:** v0.58.0
 - **Extends:** [0009](0009-iac-service-account-named-roles.md) (the IaC service account holds named roles)

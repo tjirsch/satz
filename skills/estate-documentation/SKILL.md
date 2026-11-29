@@ -33,12 +33,12 @@ Kundenordner (`CCC_ROOT` überschreibt `~/projects/ccc`):
 │   ├── hcl/  interfaces/  presets/ …      Request-Dateien); hcl/ und interfaces/ erzeugt
 ├── <workload-ordner>/  (null oder mehr)   ein PROJEKT neben dem Estate: satz-Projekt (config.toml,
 │                                          <yaml_dir>/<projekt>.satz mit `use "…/interface.satz"`,
-│                                          eigenes hcl/ und vendor/<projekt>/) oder HCL-Projekt
+│                                          eigenes hcl/ und interfaces/incoming/<ordner>/) oder HCL-Projekt
 │                                          (.tf-Dateien, die `module.satz.<export>` lesen); alles
 │                                          andere daneben (Dokumente, PDFs) ist kein Workload
 ├── audit/                                 das Sicherheitsreview (Skill security-review)
-├── <NN>-<shortcode>-<estate>-Kurzbeschreibung.docx
-├── <NN>-<shortcode>-<estate>-Konfiguration.xlsx satz questions --format xlsx
+├── <NN>-<shortcode>-Konfiguration-Kurzbeschreibung.docx
+├── <NN>-<shortcode>-<estate>-answers.xlsx       satz questions --format xlsx
 ├── <NN>-<shortcode>-<estate>-Konfiguration.pdf  satz questions --format pdf
 ├── <NN>-<shortcode>-<estate>-CIS-<v>-Checkliste_<date>.xlsx    kopiert aus audit/ (Einzelbefunde)
 └── <NN>-<shortcode>-<estate>-Remediation-Plan-<v>_<date>.docx            kopiert aus audit/ (Bewertung)
@@ -57,7 +57,7 @@ Der einleitende Absatz lautet immer:
 
 > Dieses Dokument beschreibt die Konfiguration der Google Cloud Umgebung,
 > abgeleitet aus dem satz-Estate (Deklaration und erzeugtes HCL).
-> Die detaillierten einstellungen finden sich in <NN>-<shortcode>-<estate>-Konfiguration.xlsx.
+> Die detaillierten einstellungen finden sich in <NN>-<shortcode>-<estate>-answers.xlsx.
 > Bewertung und Maßnahmen stehen im Remediation-Plan des Sicherheitsreviews <NN>-<shortcode>-<estate>-Remediation-Plan-<v>_<date>.docx,
 > die Einzelbefunde je Control in <NN>-<shortcode>-<estate>-CIS-<v>-Checkliste_<date>.xlsx.
 
@@ -79,7 +79,8 @@ Das Skript
 2. ruft `satz questions <estate> --config <repo> --format xlsx --out <out>/<NN>-<sc>-<estate>-answers.xlsx`
    (ADR 0021: `--format` und `--out` sind beide Pflicht, genau eine Datei je Lauf),
 3. ruft `satz interfaces <estate> --config <repo> --format json --out -` (offline: kompiliert das
-   Estate im Speicher) — jedes Export mit seinem Interface, jedes Interface, jeder Request-Punkt;
+   Estate im Speicher) — jedes Export mit seinem Interface, jedes Interface, jede Liste mit `entries`-Anweisung
+   (`list_params`; fehlt das Feld, bricht der Lauf ab);
    schlägt das fehl, bricht der Lauf ab — und findet die Workload-Ordner neben dem Repo,
 4. liest die Fakten aus dem Estate — `params { … }` der `.satz` und die erzeugte `hcl/main.tf` —,
 5. zeichnet das Diagramm (Organisation → Ordner → Projekte → wichtige Ressourcen; rechts der
@@ -102,7 +103,7 @@ dieser Quellen, gehört sie nicht hinein.
 | Org-Policies, Constraints | `google_org_policy_policy`, `google_org_policy_custom_constraint` |
 | Logging, Alerting, SCC | `google_logging_organization_sink`, `google_logging_metric`, `google_monitoring_alert_policy`, `google_pubsub_topic`, `google_storage_bucket` |
 | Compliance-Framework | `use_*`-Params (aktivierte Packs) und die `claim`-Zeilen der Packs |
-| Workloads / Projekte | `satz interfaces <estate> --format json --out -`: je Projekt-Interface (nicht `common`) das Google-Projekt aus dem statischen Export `project_id`, „Liest" = core, die gemeinsamen Interfaces und `uses`, „Darf anbieten" = die Request-Punkte (`contributes_<param>`, Schlüssel, Felder, Einträge); der Workload-Ordner aus dem Core-Export `workload_folder` und `workload_folder_name`; die Ordner neben dem Repo mit ihrer Art (satz-Projekt: `config.toml` + `.satz` mit `use "…/interface.satz"`; HCL-Projekt: `.tf` mit `module.satz.<export>`) — nur mit Namen, nie mit Pfad |
+| Workloads / Projekte | `satz interfaces <estate> --format json --out -`: je Projekt-Interface (nicht `common`) das Google-Projekt aus dem statischen Export `project_id`, „Liest" = core, die gemeinsamen Interfaces und `uses`, „Darf anbieten" = die Listen aus `list_params`, zu denen ein Projekt beitragen darf (`contributes_<param>`, Schlüssel, Felder, Einträge; die Liste eines benannten `use` nimmt keinen Beitrag und steht nicht dabei); der Workload-Ordner aus dem Core-Export `workload_folder` und `workload_folder_name`; die Ordner neben dem Repo mit ihrer Art (satz-Projekt: `config.toml` + `.satz` mit `use "…/interface.satz"`; HCL-Projekt: `.tf` mit `module.satz.<export>`) — nur mit Namen, nie mit Pfad |
 
 ## Regeln
 

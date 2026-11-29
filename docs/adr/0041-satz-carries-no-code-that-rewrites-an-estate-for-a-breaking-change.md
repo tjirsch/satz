@@ -1,6 +1,6 @@
 # 0041 — satz carries no code that rewrites an estate for a breaking change
 
-- **Status:** accepted; supersedes the migration half of ADR 0028 and the decision of ADR 0033
+- **Status:** accepted; supersedes the migration half of ADR 0028 and the decision of ADR 0033; the `## Breaking changes` section lives in `presets/CHANGELOG.md`
 - **Date:** 2026-09-20
 - **Shipped in:** the release that follows
 

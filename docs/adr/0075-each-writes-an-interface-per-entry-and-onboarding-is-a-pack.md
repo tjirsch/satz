@@ -1,6 +1,6 @@
 # 0075 — `each` writes an interface per entry, and onboarding a project is a pack
 
-- **Status:** accepted
+- **Status:** accepted; the onboarding pack is replaced by the delegation presets (ADR-0093, ADR-0101); `request` is `entries` (ADR-0096); its rejection of pack instances superseded by ADR-0109
 - **Date:** 2026-09-30
 - **Shipped in:** the release that follows
 

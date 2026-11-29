@@ -1,6 +1,6 @@
 # 0094 — a value is read by the name of its interface folder, and one estate works in several places
 
-- **Status:** accepted
+- **Status:** accepted; its prerequisites paragraph — what counts as delegated over several folders — is superseded by [ADR 0101](0101-a-delegation-is-two-packs-and-a-workload-estate-has-no-rights-check.md), which checks no role of a workload estate
 - **Date:** 2026-11-19
 
 ## Context

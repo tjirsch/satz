@@ -1,6 +1,6 @@
 # 0078 — A list entry may leave a field out: request defaults and `each … when [not]`
 
-- **Status:** accepted
+- **Status:** accepted; extended by [ADR 0107](0107-an-entries-default-reads-a-field-of-the-entry.md) (a default reads a field of the entry); its statement is `entries` ([ADR 0096](0096-the-last-renames-before-1-0.md))
 - **Date:** 2026-10-02
 - **Shipped in:** the release that follows
 

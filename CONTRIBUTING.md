@@ -40,23 +40,33 @@ If you have an idea for a new feature or improvement, please create a new issue 
 2.  Clone the repository.
 3.  Run `cargo build` to verify the build.
 4.  Run `cargo test --workspace --locked` to run the test suite.
-5.  CI runs four jobs on every pull request and on every push to `main`, and
-    a pull request merges only when all four pass: the privacy gate (`scripts/check-names.sh`,
-    see below), the grammar parse (`scripts/check-grammar.sh`: every Satz file
-    parses with the pinned tree-sitter grammar), `checks` (`cargo clippy
-    --workspace --all-targets -- -D warnings`, where a warning is a failure,
-    and `cargo test --workspace --locked`), and the smoke matrix
-    (`scripts/smoke.sh`, which runs every estate-consuming command end to end
-    against `tests/smoke/`). Run them before opening a pull request. A push to
-    a branch runs nothing by itself — its pull request runs the jobs on the
-    branch merged into `main` — and a newer push to a pull request cancels
-    the run it supersedes. A run on `main` is never cancelled.
+5.  CI runs six jobs on every pull request and on every push to `main`, and
+    a pull request merges only when all six pass:
+    - `privacy` — the privacy gate (`scripts/check-names.sh`, see below) and the
+      wording check (`scripts/check-wording.sh`: one word for one thing,
+      `docs/glossary.md`);
+    - `grammar` — `scripts/check-grammar.sh`: every Satz file parses with the
+      pinned tree-sitter grammar;
+    - `checks` — `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+      where a warning is a failure, `cargo test --workspace --locked`, and
+      `scripts/update-third-party-licenses.sh --check`: `THIRD-PARTY-LICENSES.md`
+      is what `Cargo.lock` generates;
+    - `windows-checks` — the same clippy and tests on Windows;
+    - `release-workflow` — `dist generate --check`: `.github/workflows/release.yml`
+      is what `dist-workspace.toml` generates;
+    - `smoke` — the smoke matrix (`scripts/smoke.sh`, which runs every
+      estate-consuming command end to end against `tests/smoke/`).
+
+    Run them before opening a pull request. A push to a branch runs nothing by
+    itself — its pull request runs the jobs on the branch merged into `main` —
+    and a newer push to a pull request cancels the run it supersedes. A run on
+    `main` is never canceled.
 
 ## Coding Standards
 
 -   Follow standard Rust idioms and best practices.
 -   Use `cargo fmt` to format your code before committing.
--   `cargo clippy --workspace --all-targets -- -D warnings` must be clean;
+-   `cargo clippy --workspace --all-targets --locked -- -D warnings` must be clean;
     CI denies warnings.
 
 ## Decisions
@@ -90,8 +100,9 @@ neutral — it names nobody — and rejects:
   private" in your GitHub settings — or `noreply@github.com`), unless
   `$NAMES_IDENT` in your environment allows that address in your clone.
 
-Run it before you push: `bash scripts/check-names.sh`, and enable the
-pre-commit hook once per clone with `git config core.hooksPath .githooks`.
+Run it before you push, with the wording check beside it: `bash scripts/check-names.sh`
+and `bash scripts/check-wording.sh`. The pre-commit hook runs both; enable it once per
+clone with `git config core.hooksPath .githooks`.
 Use the example customers for anything that looks like a real organization.
 
 ## License

@@ -42,7 +42,7 @@ behind upstream is refreshed, one you edited becomes an `X.local.satz` fork with
 delta beside it in `X.diff.satz`, and the estate is repointed. The filename suffix says
 who owns each file.
 
-**satz studio** is the desktop app beside satz. It drives the same binary and the same
+**satz-studio** is the desktop app beside satz. It drives the same binary and the same
 estate files, so every step below can be taken either way, and the diagrams show both:
 the commands in the terminal, and the views in the app. What the app does not run itself
 — `bootstrap` and `apply`, which create as the human and ask for approval — it hands to
@@ -69,19 +69,19 @@ details, including what bootstrap self-grants and when it stops instead, are und
 Five steps, in this order. Each one is a section below.
 
 1. **Write the estate** — `satz init` with the bootstrap values, or `satz interview
-   … --create` to be asked for them one at a time. Either way the file carries the same
+   <name>.satz --create` to be asked for them one at a time. Either way the file carries the same
    commented pack menu, so a pack is added by uncommenting its line, by answering its
    question, or by `satz merge-presets` writing the line for a pack the library gained
    since. The menu is written from `presets/pack-graph.json`, the pack graph that ships
    with the presets; with no graph in `presets_dir` the file is written without pack
    lines, and `satz get-presets` then `satz merge-presets` write the whole menu where it
-   goes. A pack scoped to a block — the audit logsink and the CIS log alerts to the
-   infrastructure folder, essential contacts to its own resource map — has its line
-   written inside that block, where its resources belong. A pack that reads a param of
-   one of those two logging packs — Sentinel, which defaults its project to the
-   logsink's, its two log paths, and the findings mail, which defaults its mailbox to the
-   central alerts' — has its line written after the folder, because a param is known
-   from the line that declares it on.
+   goes. Every line stands at the top level of the file, before the estate's own
+   resources, under the phase its pack can be adopted in; the one exception is a pack
+   that is a bare list of labeled bodies — essential contacts — whose line is written
+   inside the map of its resource type. A pack that reads a param another pack declares
+   — the central alerts, which default their project to the logsink's, Sentinel and the
+   findings mail — has its line written after that pack's, because a param is known from
+   the line that declares it on.
 2. **Bootstrap the organization** — `satz bootstrap`, which creates the folder, the
    infrastructure project, the billing link, the foundation APIs and the state bucket, then
    transpiles and imports what it made.
@@ -123,13 +123,13 @@ Five steps, in this order. Each one is a section below.
    once per use: the estate binds `<name>.<param> = true` for each, and `adopt --execute
    --import` binds every use's.
 
-![The five steps of an estate's life, each as satz commands in the terminal and as satz studio: write the estate, bootstrap, apply as yourself, switch to the service account, add packs one at a time; steps 1–3 run as the logged-in user with a local state, steps 4–5 as the estate account with the state in the bucket](workflow-lifecycle.svg)
+![The five steps of an estate's life, each as satz commands in the terminal and as satz-studio: write the estate, bootstrap, apply as yourself, switch to the estate account, add packs one at a time; steps 1–3 run as the signed-in person with a local state, steps 4–5 as the estate account with the state in the bucket](workflow-lifecycle.svg)
 
 ### Prerequisites
 
 The executing user needs:
 
-- **Superadmin** access to the Google Workspace / Cloud Identity account.
+- **Super Admin** access to the Google Workspace / Cloud Identity account.
 - **Organization Administrator** on the Google Cloud organization.
 - **Billing Account Administrator** on the target billing account (granted in the
   reseller console).
@@ -140,18 +140,26 @@ Authenticate, then write the estate and the folder structure around it:
 gcloud auth application-default login
 
 satz init \
-  --customer-id "C01234567" \
-  --customer-shortname "example-org" \
-  --billing-account-infra "A12345-B67890-C12345" \
+  --customer-id "C0example" \
+  --customer-shortname "acme" \
+  --billing-account-infra "012345-6789AB-CDEF01" \
   --customer-domain "example.com" \
   --customer-organization-id "123456789012" \
-  --iac-user "admin@example.com"
+  --iac-user "admin@example.com" \
+  --interview
 ```
 
-**Without the flags**, `satz interview satz/<name>.satz --create` writes the estate and
-asks for the
-same bootstrap values one question at a time, offering the derived ones as defaults; an
-agent does the same over MCP. Both end at the file `init` would have written, and
+`--interview` fetches the preset library before the estate is written and asks for what
+the flags leave out. Without it the estate names a compliance catalog the directory does
+not hold yet, and its transpile is refused until `satz get-presets` has fetched the
+library.
+
+**Without the flags**, `satz interview <name>.satz --create` writes the estate and asks
+for the same bootstrap values one question at a time, offering the derived ones as
+defaults; an agent does the same over MCP. It runs in a directory that holds
+`config.toml`, the library (`satz get-presets`) and the provider schema (`satz
+update-schema`), and takes the file's name inside `yaml_dir`: `acme.satz`, where
+`satz/acme.satz` is refused as a path that would create `satz/satz/acme.satz`. Both end at the file `init` would have written, and
 [satz interview](interview.md) describes the rules they share: an answer is a param the
 estate binds, and nothing below runs while one is missing.
 
@@ -320,12 +328,14 @@ Bootstrap already transpiled and initialized. After any later edit to the estate
 transpile it again and read the plan:
 
 ```bash
-satz transpile C0example.satz
-
-cd hcl/
-tofu plan
-tofu apply
+satz transpile C0example.satz --plan
+satz transpile C0example.satz --apply
 ```
+
+`--plan` and `--apply` run `tofu` in `hcl/` through `satz plan` and `satz apply`, with
+[the API prerequisites check](#the-api-prerequisites-check) and, on the apply, [the
+default grants](#the-default-grants) before `tofu` starts. `tofu plan` and `tofu apply`
+typed in `hcl/` run neither.
 
 The first apply creates the identity layer: the Cloud Identity groups, their IAM roles
 (`Token Creator` among them) and the rest of the infrastructure project. Once the
@@ -494,17 +504,16 @@ halves of the run: every provider block gets `impersonate_service_account`, and 
 does the `gcs` backend, so the state bucket is read and written as the estate
 account rather than as the signed-in person.
 
-> When the written backend changes, `tofu` refuses the next command until it is
-> re-initialized: run `tofu init -reconfigure` once in `hcl/`. `migrate` re-initializes
-> by itself.
+When the written backend changes, `tofu` refuses the next command until it is
+re-initialized: run `tofu init -reconfigure` once in `hcl/`. `migrate` re-initializes
+by itself.
 
 Then check that the estate account can run the plan — this is the first apply that
 authenticates as the estate account rather than as a person, which is what the whole
 sequence is for:
 
 ```bash
-cd hcl/
-tofu plan
+satz plan
 ```
 
 A plan that reads *No changes* here means the estate, the state and the organization
@@ -515,8 +524,10 @@ human who typed the command: `runs as: svc-iac-…@… — impersonated by you@�
 ### The params `init` writes
 
 The same params, each with its question, are `presets/estate-core.satz` — what
-`satz interview` asks when there are no flags. An estate `init` wrote binds all of
-them and is complete; one the interview wrote is complete when it says so.
+`satz interview` asks when there are no flags. An estate `init` wrote from its flags
+binds all of them but `customer_longname`, which it writes as `none`, and
+`workload_folder_name`; `init --interview` and `satz interview` ask for those two, and
+an estate the interview wrote is complete when it says so.
 
 | Param | Default | Description |
 |-------|---------|-------------|
@@ -663,7 +674,7 @@ member and role; `--on-collision counter` writes the second and later as labeled
 resources with a running number, and says which.
 
 Google retires asset types, and `presets/cai-asset-types.txt` is a snapshot of what
-it served when the file was refreshed. A type the API no longer serves makes it
+it served when the file was refreshed. A type the API does not serve makes it
 refuse the whole request of a hundred types it stands in, naming none of them: satz
 asks the request again in halves until the refusal is down to that one type, leaves
 it out and fetches the other 99. The run ends by naming each such type with the rows
@@ -703,7 +714,7 @@ import: 1 API(s) added to a project's `project_service` list — the project has
 ```
 
 `satz plan` switches it on before `tofu` refreshes anything ([the API
-preflight](#the-api-prerequisites-check)), and the plan imports it with the rest. Under `--into`,
+prerequisites check](#the-api-prerequisites-check)), and the plan imports it with the rest. Under `--into`,
 an API the estate declares on that project already is left to the estate. A `tofu plan`
 run directly needs the `gcloud services enable <api> --project <project>` first.
 
@@ -858,14 +869,17 @@ writing any: `organization_id`, `customer_domain`, `customer_shortname`,
 writes also exports `infra_folder`, and `workload_folder` once `workload_folder_name` is
 answered.
 
-**`workload_folder`** is the parent every workload estate's folder takes: `folders/<number>`
-of the folder the answer `workload_folder_name = "<name>"` declares directly under the
-organization. A workload estate creates its folders under it:
+**`workload_folder`** is the parent of every delegated folder and delegated project:
+`folders/<number>` of the folder the answer `workload_folder_name = "<name>"` declares
+directly under the organization. The organization's estate creates a team's folder under
+it, one per entry of `delegated_folders`, and the team's workload estate creates its
+folders and projects inside the folder it was given, `delegated_folder` of that folder's
+interface:
 
 ```hcl
 resource "google_folder" "payments" {
   display_name = "payments"
-  parent       = module.satz.workload_folder
+  parent       = module.satz.delegated_folder
 }
 ```
 
@@ -1834,8 +1848,8 @@ satz publish-pack data/warehouse --source shared   # copy the repository's own p
 the one `--source` names, and lists each pack of `packs_dir` with its state and source, and
 each pack a source holds that `packs_dir` does not, once per source that holds it.
 `--local` reads no pack source and lists only the packs of `packs_dir`: the repository's
-own as `own`, a fetched one as `edited` when its file no longer has the sha256 its row
-records and as `not-checked` when it does, with the `source` and `commit` its row records.
+own as `own`, a fetched one as `edited` when its file's sha256 is not the one its row
+records and as `not-checked` when it is, with the `source` and `commit` its row records.
 `upstream_version` is `null` and `sources` is empty; each row carries its declarations and
 its reads matched against the estate as in the full listing. `--local` with `--source` is
 refused.
@@ -1964,7 +1978,7 @@ writes it), `path` (the file in it), `action` and `estate`.
 How to tell whether a newer preset exists, what to do about it, and which command to
 reach for.
 
-![The pack loop: the library, the estate's presets folder with pristine, fork and diff files, check-presets and its states, merge-presets and what it writes into the estate file, then questions, interview and one apply per pack; below, the same loop through satz studio's Map, Interview, Commands and Messages views](workflow-packs.svg)
+![The pack loop: the library, the estate's presets folder with pristine, fork and diff files, check-presets and its states, merge-presets and what it writes into the estate file, then questions, interview and one apply per pack; below, the same loop through satz-studio's Presets, Decisions, commands palette, Apply and Messages](workflow-packs.svg)
 
 ### Files and owners
 
@@ -2026,12 +2040,12 @@ the same set.
 graph, so packs the estate actually includes are tagged `[included]`, and drift in
 an included pack exits non-zero — that is the CI gate.
 
-**`merge-presets`** updates the library, and **a preset the estate includes never
-changes silently.** When upstream has moved *semantically*, it
+**`merge-presets`** updates the library, and **a preset the estate includes changes
+only as a fork the run reports.** When upstream has moved *semantically*, it
 preserves your current content as `X.local.satz`, repoints the estate's `use` at
 that fork, proves the repoint by transpile identity, refreshes the pristine
 `X.satz`, and writes `X.diff.satz` — the exact delta adopting upstream would make.
-Comment and formatting churn upgrades silently instead of forking. Every file of the
+A change of comments and formatting alone is taken in place, without a fork. Every file of the
 library that is not a pack — the docs, the catalogs and other data, the `.txt` lists,
 the scripts a pack's action runs, shell or Python — is upstream's: it is replaced by upstream's copy
 and counted as an artifact, never parsed and never forked.
@@ -2094,7 +2108,7 @@ names the new path, `merge-presets` removes the copy at the old one and its
 Find out first, without touching anything:
 
 ```bash
-satz --config <estate-dir> check-presets satz/<ESTATE>.satz
+satz --config <estate-dir> check-presets satz/<ESTATE>.satz --format text --out -
 ```
 
 The GitHub API allows 60 unauthenticated requests an hour, and each run spends one.
@@ -2102,7 +2116,7 @@ Without network access to GitHub, or with the quota spent, compare against a loc
 checkout:
 
 ```bash
-satz --config <estate-dir> check-presets --pristine-dir ~/projects/satz/presets satz/<ESTATE>.satz
+satz --config <estate-dir> check-presets --pristine-dir ~/projects/satz/presets satz/<ESTATE>.satz --format text --out -
 ```
 
 `check-presets` reports two independent things: the **version line** says whether a
@@ -2122,7 +2136,7 @@ copy.
 - **fork** — an `X.local.*` file. Never an error. If a pristine file reads STALE but
   its `.local` sibling exists, the report says so and tells you to leave the pristine
   copy alone: the estate runs the fork, and that copy is the fork's baseline.
-- **dropped** — the library no longer carries the file; `merge-presets` removes it, or
+- **dropped** — the library does not carry the file; `merge-presets` removes it, or
   forks it when the estate uses it (**DROPPED [included]**, which fails the gate).
 - **WARNING** — a file that is not the library's, a fork, an adoption delta or dropped;
   move it out of `presets/`.
@@ -2181,8 +2195,8 @@ satz --config <estate-dir> transpile satz/<ESTATE>.satz
 cd <estate-dir>
 git status --short          # only presets/ + hcl/ should move
 git diff hcl/main.tf        # THIS is the real review — the HCL code delta
-satz --config . require cis-gcp-4.0 satz/<ESTATE>.satz   # compare with the previous verdicts
-satz --config . check-presets --pristine-dir ~/projects/satz/presets satz/<ESTATE>.satz
+satz --config . require cis-gcp-4.0 satz/<ESTATE>.satz --format text --out -   # compare with the previous verdicts
+satz --config . check-presets --pristine-dir ~/projects/satz/presets satz/<ESTATE>.satz --format text --out -
 ```
 
 Then read the plan **before** applying:

@@ -1,6 +1,6 @@
 # 0105 — a file keeps local values, read by their bare names and unique in the estate
 
-- **Status:** accepted
+- **Status:** accepted; option C of ADR 0104 built by [ADR 0109](0109-a-named-use-is-a-pack-used-under-a-name-with-params-of-its-own.md) as named uses
 - **Date:** 2026-11-25
 
 ## Context
