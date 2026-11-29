@@ -94,6 +94,58 @@ a `"""` param — read into a string that also holds `${…}`, and every such pa
 refuses; the break is written `\n` (a carriage return `\r`, a tab `\t`). An estate with such a
 value did not plan before.
 
+**Five inputs satz read as something else are refused.** None is a form of the language: an
+estate that transpiled before transpiles to the same HCL code, and nothing a plan shows changes.
+
+- **A key or a value `~/.config/satz/satz.toml` does not take.** A key other than
+  `self_update_frequency`, `last_update_check` and `[[silence]]` was ignored, and a
+  `self_update_frequency` other than `"never"` or `"daily"` — `"Never"`, `"weekly"` — checked on
+  every run. Both are refused by every command, naming the file and the line: ``unknown field
+  `…`, expected one of …`` and `self_update_frequency = "weekly" is none of the values it takes:
+  "never", "always", "daily"`. Write one of the three, in lower case, and remove a key the file
+  does not take. A `last_update_check` that is not a number of seconds — satz writes it — was
+  read as "check now" and is refused the same way: remove the line.
+- **`satz init --from-live`.** The flag was accepted and did nothing; it is an unknown argument.
+  Remove it from the command: `init` derives its values from the signed-in person without it.
+- **A pack's action whose `run` leaves the pack's folder.** An action a `use`d file declares
+  ran any file its `run` named. An absolute `run`, and one that `..` takes out of the folder the
+  pack is in, are refused by `satz run-actions`, naming the pack file and the line: `run =
+  "../x.sh" leaves the pack's folder` or `run = "/opt/x.sh" is an absolute path`. Put the script
+  beside the pack or below it and name it from there (`run = "x.sh"`, `run = "tools/x.sh"`), or
+  declare the action in the estate file, whose `run` takes both forms. No pack of the library
+  holds one.
+- **A plan JSON without `resource_changes` given to `satz scan-plan`.** It was read as a plan
+  that changes nothing and wrote an empty mapping. It is refused, naming the file: write the file
+  with `tofu show -json <plan file>`.
+- **A `GITHUB_TOKEN` an HTTP header cannot carry** — one with a line break or another control
+  character inside it. The request was sent without the token; `self-update`, the update check
+  and the commands that read a repository refuse instead: `GITHUB_TOKEN holds a character an
+  HTTP header cannot carry`. Set the variable to the token alone, or unset it.
+
+**`satz scan-plan` pairs a deletion with a creation on the plan's values only.** A pair is
+written when exactly one resource to create has the type of the resource to delete and the same
+value under every identity attribute both carry, at least one, and no second resource to delete
+answers to it. A pair `scan-plan` wrote before from a similar address, from the last segment of
+a value (`projects/acme-infra` for `acme-infra`), from values that differ in case, or with no
+attribute to compare is not written; the run prints each such resource as `not matched` with
+the resources it could be. Where one is a rename, add its line, `<old address>: <new address>`,
+to `mapping.yaml` before `satz generate-migration`. The script `generate-migration` writes
+quotes every address as one shell word, so an address with a `'` in a `for_each` key moves.
+
+**`satz_adopt` reads the state at `exec` only.** Reading it runs the estate's `tf_tool`. A
+server started without `exec` runs no program for the tool: its table says for no row that it
+is already managed or moved in the state, and `state_note` says the state was not read. Start
+`satz mcp --allow read,exec` (with `write` for `execute` and `out`) for the comparison with the
+state; at `exec` an `hcl_dir` outside the server's root refuses the call. `satz adopt` on the
+command line reads the state as before.
+
+Two changes need no edit. Every file satz writes — an estate file, `config.toml`, the settings
+file, an MCP client's configuration, the HCL code — is written to a temporary file beside it
+and renamed over it, so a run that ends half way leaves the file that was there; a file that is
+a symbolic link is written through the link, a file without a write permission is refused
+as before, and a stream — `--out /dev/stdout`, a pipe — is written into. The folder a file is
+in has to be writable for the write. A file named `.SATZ` in upper case is Satz source for every write, as `.satz` is.
+
 ### v0.121.0
 
 **`satz copy-interfaces <workload estate> --from <the organization's estate>`** (ADR 0111) copies

@@ -539,7 +539,7 @@ pub(crate) fn render_whoami(r: &WhoamiReport) -> String {
     out
 }
 
-/// Everything `init --from-live` can derive from the sign-in alone.
+/// Everything `init` derives from the sign-in alone.
 pub(crate) struct LiveDefaults {
     /// Local part of the signed-in identity — `None` when the run is bound to a
     /// service account, which is nobody's administrator.

@@ -397,6 +397,7 @@ fn write_tree(root: &Path, files: &Tree) -> std::io::Result<()> {
 /// Write every folder beside its target, then swap each in: the old one moved aside, the new
 /// one renamed over, the old ones removed once all are in. A failure before the last swap
 /// puts every old folder back and removes the new copies.
+#[allow(clippy::disallowed_methods)] // std::fs::rename swaps whole folders; their files are written through fsx
 fn swap(incoming: &Path, folders: &[(&str, &Tree)]) -> Result<(), BoxErr> {
     for (f, _) in folders {
         for p in [staged(incoming, f), aside(incoming, f)] {
@@ -463,6 +464,7 @@ fn undo(incoming: &Path, swapped: &[(&str, bool)]) -> (Vec<String>, Vec<String>)
 /// Put back what `swapped` moved, the last first: the new copy goes back beside the folder
 /// (removed with the staged copies), the old one returns. `only_old` names a folder whose new
 /// copy never moved in.
+#[allow(clippy::disallowed_methods)] // std::fs::rename puts whole folders back
 fn undo_with(incoming: &Path, swapped: &[(&str, bool)], only_old: Option<&str>) -> (Vec<String>, Vec<String>) {
     let (mut done, mut failed) = (Vec::new(), Vec::new());
     for (f, had) in swapped.iter().rev() {

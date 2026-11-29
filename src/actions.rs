@@ -115,6 +115,29 @@ fn display_path(exe: &Path, estate_root: &Path) -> String {
     }
 }
 
+/// A pack runs a file of its own: one in the folder that holds the pack, or below it.
+/// An absolute `run`, or one that steps out with `..`, would have a file that came with
+/// a library start any program on the machine, so it is refused before anything is
+/// looked for. The estate's own file is the operator's and keeps both forms.
+fn stays_with_its_pack(run: &str) -> Result<(), String> {
+    use std::path::Component;
+    let p = Path::new(run);
+    let rule = "a pack runs a file in its own folder or below it — put the script beside the pack, or declare the action in the estate file";
+    if p.is_absolute() || p.components().any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)) {
+        return Err(format!("run = \"{}\" is an absolute path: {}", run, rule));
+    }
+    if matches!(lexical_normalize(p).components().next(), Some(Component::ParentDir)) {
+        return Err(format!("run = \"{}\" leaves the pack's folder: {}", run, rule));
+    }
+    Ok(())
+}
+
+/// The line a failed action ends the run with. `position` counts from 0 in the order
+/// the actions run; the ones after it did not run.
+fn failure_line(name: &str, code: i32, position: usize, total: usize) -> String {
+    format!("action \"{}\" failed (exit {}) — stopping, {} action(s) not run", name, code, total - position - 1)
+}
+
 /// Where an action's executable actually is.
 ///
 /// `ResolvedAction::file` is the path as the front end knew it: an absolute or
@@ -123,6 +146,9 @@ fn display_path(exe: &Path, estate_root: &Path) -> String {
 /// the loader used, which is then tried against the same roots the loader tries. A
 /// pack found under an include dir finds its script beside itself.
 fn locate(a: &ResolvedAction, opts: &RunOptions) -> Result<PathBuf, String> {
+    if a.from_pack {
+        stays_with_its_pack(&a.run)?;
+    }
     if Path::new(&a.run).is_absolute() {
         let p = PathBuf::from(&a.run);
         return if p.exists() {
@@ -462,7 +488,7 @@ pub(crate) fn run(actions: &[ResolvedAction], opts: &RunOptions) -> Result<(), S
         return Ok(());
     }
 
-    for (a, exe, args) in &plan {
+    for (position, (a, exe, args)) in plan.iter().enumerate() {
         println!();
         println!("==> {} ({})", a.name, command_line(exe, args, opts.estate_root));
         let (program, argv) = spawn_command(exe, args);
@@ -489,7 +515,7 @@ pub(crate) fn run(actions: &[ResolvedAction], opts: &RunOptions) -> Result<(), S
             // with whoever is reading it, and the remaining actions do not run: a
             // failed step is not a reason to keep changing the organization.
             Some(code) => {
-                eprintln!("action \"{}\" failed (exit {}) — stopping, {} action(s) not run", a.name, code, plan.len() - 1);
+                eprintln!("{}", failure_line(&a.name, code, position, plan.len()));
                 std::process::exit(code);
             }
             None => return Err(format!("action \"{}\" was killed by a signal", a.name)),
@@ -695,6 +721,58 @@ mod tests {
         };
         assert_eq!(locate(&a, &opts).unwrap(), dir.join("presets/scc/enable.sh"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_pack_runs_no_file_outside_its_own_folder_and_the_estate_file_may() {
+        let dir = std::env::temp_dir().join(format!("satz-actions-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("presets/scc/tools")).unwrap();
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        std::fs::create_dir_all(dir.join("yaml")).unwrap();
+        for f in ["scripts/seed.py", "presets/scc/tools/enable.py"] {
+            std::fs::write(dir.join(f), "print('hi')\n").unwrap();
+        }
+        let opts = RunOptions {
+            mode: Mode::Plan,
+            only: None,
+            phase: None,
+            no_actions: false,
+            no_pack_actions: false,
+            estate_root: &dir,
+            include_dirs: &[],
+            estate_file: Path::new("yaml/main.satz"),
+            hcl_dir: Path::new("hcl"),
+        };
+        let absolute = dir.join("scripts/seed.py").display().to_string();
+
+        // the file exists in every case: the refusal is about where it is
+        for run in ["../../scripts/seed.py", "tools/../../../scripts/seed.py", "..", absolute.as_str()] {
+            let e = locate(&action("seed", "presets/scc/pack.satz", run, true), &opts).unwrap_err();
+            assert!(e.contains(&format!("run = \"{run}\"")), "{e}");
+            assert!(e.contains("a pack runs a file in its own folder or below it"), "{e}");
+        }
+        let e = locate(&action("seed", "presets/scc/pack.satz", &absolute, true), &opts).unwrap_err();
+        assert!(e.contains("is an absolute path"), "{e}");
+        let e = locate(&action("seed", "presets/scc/pack.satz", "../../scripts/seed.py", true), &opts).unwrap_err();
+        assert!(e.contains("leaves the pack's folder"), "{e}");
+
+        // below the pack, and back to it, is the pack's own
+        for run in ["tools/enable.py", "./tools/enable.py", "tools/../tools/enable.py"] {
+            assert_eq!(locate(&action("scc", "presets/scc/pack.satz", run, true), &opts).unwrap(), dir.join("presets/scc/tools/enable.py"), "{run}");
+        }
+        // the estate's own action reads `../scripts/…` and an absolute path, as before
+        for run in ["../scripts/seed.py", absolute.as_str()] {
+            assert_eq!(locate(&action("seed", "yaml/main.satz", run, false), &opts).unwrap(), dir.join("scripts/seed.py"), "{run}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_action_counts_the_actions_after_it() {
+        assert!(failure_line("first", 3, 0, 4).ends_with("3 action(s) not run"));
+        assert!(failure_line("third", 3, 2, 4).ends_with("1 action(s) not run"));
+        assert_eq!(failure_line("last", 2, 3, 4), "action \"last\" failed (exit 2) — stopping, 0 action(s) not run");
     }
 
     #[test]

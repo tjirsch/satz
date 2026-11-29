@@ -2619,26 +2619,19 @@ mod state_aware_tests {
 }
 
 /// The adopt dry run, computed: the estate's transpile, every declared resource
-/// resolved against the live organization, the live client (activation needs it),
-/// and what the state already manages. No printing — the CLI and `satz_adopt`
-/// share it. The identity is the caller's: the CLI binds it for the process, the
-/// MCP tool scopes it to the call.
+/// resolved against the live organization, and the live client (activation needs it).
+/// No printing — the CLI and `satz_adopt` share it. The identity is the caller's: the
+/// CLI binds it for the process, the MCP tool scopes it to the call.
+///
+/// What the state already manages is not part of it: reading the state runs the
+/// estate's `tf_tool`, which the command line does (`run_adopt`) and `satz_adopt` does
+/// at the `exec` level only.
 pub(crate) struct AdoptPlan {
     pub out: PipelineBOut,
     pub resolutions: Vec<crate::adopt::Resolution>,
     /// the files the estate's named uses read: no id is written into one
     pub named: crate::adopt::NamedFiles,
     pub live: crate::adopt::RealLive,
-    /// What the state already manages, read ONCE and used by both halves of the
-    /// command. The dry run has to know it: `--execute --import` skips those
-    /// addresses, so a table that ranks them as "IMPORT" describes a run that
-    /// will not happen.
-    ///
-    /// Unreadable is a NOTE for the dry run, never a failure — a first adopt has
-    /// no state, and refusing to describe the estate because of that would be
-    /// refusing the only thing a dry run is for. The import path still fails
-    /// fast, because there the imports really would all fail the same way.
-    pub state: Result<crate::bootstrap::StateIndex, String>,
 }
 
 pub(crate) async fn adopt_plan(
@@ -2657,9 +2650,8 @@ pub(crate) async fn adopt_plan(
     let opts = crate::adopt::Options { only: only.into_iter().collect(), activate };
     let mut live = crate::adopt::RealLive::new(&out.customer_id).await?;
     let resolutions = crate::adopt::resolve(&out.manifest, &rules, &opts, &mut live).await;
-    let state = crate::bootstrap::state_index(&runtime_config.tf_tool, Path::new(&runtime_config.hcl_dir));
     let named = crate::adopt::named_use_files(&crate::fsx::read_to_string(input_path)?, &crate::questions::loader(input_path, runtime_config))?;
-    Ok(AdoptPlan { out, resolutions, named, live, state })
+    Ok(AdoptPlan { out, resolutions, named, live })
 }
 
 // ── the command line's own arm ─────────────────────────────────────────────
@@ -2686,8 +2678,15 @@ pub(crate) async fn run_adopt(
     configure_estate_impersonation(&input_path, runtime_config)?;
     // a run over every declared resource is the one a notice naming `satz adopt` asks for
     let whole = only.is_empty();
-    let AdoptPlan { out, resolutions, named, mut live, state } =
+    let AdoptPlan { out, resolutions, named, mut live } =
         adopt_plan(&input_path, only, activate, tool_config, runtime_config).await?;
+    // What the state already manages, read ONCE and used by both halves of the command.
+    // The dry run has to know it: `--execute --import` skips those addresses, so a table
+    // that ranks them as "IMPORT" describes a run that will not happen. Unreadable is a
+    // NOTE for the dry run, never a failure — a first adopt has no state, and describing
+    // the estate is what a dry run is for. The import path fails fast, because there the
+    // imports really would all fail the same way.
+    let state = crate::bootstrap::state_index(&runtime_config.tf_tool, Path::new(&runtime_config.hcl_dir));
     let in_state = state.clone().unwrap_or_default();
 
     println!("\nadopt {} — {} resources declared\n", input_path.display(), out.manifest.resources.len());

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use crate::config::{Config, Folder, Project};
 use satz_core::condense::Substitution;
 
-/// What the sign-in states about the tenant — `init --from-live`'s derivation,
+/// What the sign-in states about the tenant — the derivation `init` makes,
 /// reused by the live shape. The state shape has none of it.
 #[derive(Debug, Default, Clone)]
 pub struct LiveFacts {

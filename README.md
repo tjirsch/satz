@@ -88,12 +88,12 @@ These options can be placed anywhere in the command (e.g., before or after subco
 
 ### User settings (~/.config/satz/satz.toml)
 
-User-level **parameters** (e.g. when to check for updates) live in **`~/.config/satz/satz.toml`**. This file is **created on first run** with default values (e.g. `self_update_frequency = "always"`). If the file is missing on load, it is created with defaults.
+User-level **parameters** (e.g. when to check for updates) live in **`~/.config/satz/satz.toml`**. This file is **created on first run** with default values (e.g. `self_update_frequency = "always"`). If the file is missing on load, it is created with defaults. A key the table does not name, or a value a key does not take, is refused, naming the file and the line.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `self_update_frequency` | `"always"` | When to check for updates on normal runs: `never`, `always`, or `daily` (at most once per 24 hours). The check only reports a newer version; it installs nothing. |
-| `last_update_check` | none | When the last update check ran, as a Unix timestamp. satz writes it; `daily` reads it. |
+| `self_update_frequency` | `"always"` | When to check for updates on normal runs: `"never"`, `"always"`, or `"daily"` (at most once per 24 hours), in lower case; any other value is refused. The check only reports a newer version; it installs nothing. |
+| `last_update_check` | none | When the last update check ran, as seconds since the Unix epoch, in quotes. satz writes it; `daily` reads it. A value that is not such a number is refused. |
 | `[[silence]]` | none | Message kinds this machine leaves out of every estate's printed output, each with a `reason`. Whole kinds only — a `subject` here is refused, because it belongs to one estate. Managed by `satz silence add --machine`; see [Silencing a message](#silencing-a-message-silence). |
 
 **Estate config** (paths, providers, etc.) stays in **`config.toml`** per repository; see [Configuration](#configuration) below.
@@ -295,7 +295,7 @@ satz init \
 - `--infra-project-name <ID>`: Override for the infrastructure project ID.
 - `--infra-bucket-name <NAME>`: Override for the state bucket name.
 - The workload folder — the folder directly under the organization that holds the delegated resources of workloads — is required, and it is the answer to `workload_folder_name`, which init leaves open: `satz interview` (or `--interview`) or satz-studio asks it, and an empty answer is refused. The name declares the folder (`google_folder.workload_folder`) and publishes its `folders/<number>` as the core export `workload_folder`. A folder of that name the customer already has is imported with `satz adopt <estate> --execute --import` before the first apply.
-- Values come from three places and no fourth: what you state on the command line, what the signed-in person's identity can answer, or `none`. Derivation is automatic and needs no flag — the identity gives `first_admin` and `customer_domain`, `organizations:search` gives `customer_organization_id` and the `C0…` directory customer, `billingAccounts.list` gives the account when exactly one is open, and `infra_project_name` / `infra_bucket_name` follow from `customer_shortname`. Each derived value is printed with the source it came from. What nothing can answer is written `none` — the param with no value — and named, and `satz bootstrap` refuses by param until it is set — a placeholder would look like an answer. `--from-live` is accepted and ignored.
+- Values come from three places and no fourth: what you state on the command line, what the signed-in person's identity can answer, or `none`. Derivation is automatic and needs no flag — the identity gives `first_admin` and `customer_domain`, `organizations:search` gives `customer_organization_id` and the `C0…` directory customer, `billingAccounts.list` gives the account when exactly one is open, and `infra_project_name` / `infra_bucket_name` follow from `customer_shortname`. Each derived value is printed with the source it came from. What nothing can answer is written `none` — the param with no value — and named, and `satz bootstrap` refuses by param until it is set — a placeholder would look like an answer.
 - `--interview`: init passes the estate it just wrote to `satz interview`, which asks for whatever is still unbound. The interview is interactive, so a scripted run leaves the flag out.
 - The pack menu — one commented `use … when` line per pack, under the phase it can be adopted in — is written from `pack-graph.json` in `presets_dir`, the pack graph that ships with the presets. With no graph there the estate is written without pack lines, and init says so: `satz get-presets`, then `satz merge-presets`, write them where the menu goes. A graph a newer library wrote is read as data; `satz self-update` brings the binary that knows its packs.
 - Running `init` again on an estate that exists MERGES: the params this command line names are written in, every other line is left exactly as it is, and each one is reported as set, changed or kept. `--force` rewrites the estate file instead; `config.toml`, `.gitignore` and a schema that exist are kept with or without it.
@@ -2334,20 +2334,22 @@ Renaming a resource in the estate changes its HCL label, which OpenTofu plans as
 Switching between local and cloud backends is `satz migrate`.
 
 ### Scan Plan (`scan-plan`)
-Analyze a Terraform/OpenTofu plan JSON file to identify resource renames and generate a mapping file.
+Read a Terraform/OpenTofu plan JSON file and write the renames it holds as a mapping file.
 
 ```bash
 satz scan-plan plan.json --output mapping.yaml
 ```
 
 **Parameters:**
-- `<plan_json>`: Path to the plan JSON file (required).
+- `<plan_json>`: Path to the plan JSON file, as `tofu show -json <plan file>` prints it (required). A JSON file without `resource_changes` is refused.
 - `--output <FILE>`: Path to output mapping YAML file (default: `mapping.yaml`).
 
 **Under the Hood:**
-- Parses the plan JSON to identify resources that are being destroyed and recreated with new addresses.
-- Generates a mapping file that correlates old and new resource addresses.
-- The mapping file can be used with `generate-migration` to create state move commands.
+- A resource the plan deletes and a resource it creates are one pair when they have the same type and the same value under every identity attribute of that type both carry, at least one: `name` and `project` for a bucket, `member` and `role` for an IAM grant, the `group_key`'s `id` for a group. A value is compared whole, as text; an attribute one side does not state — a value known after apply — is not compared.
+- A pair is written when exactly one resource to create answers the resource to delete, and no second resource to delete answers to it. The mapping holds one line per pair, `<old address>: <new address>`, in address order.
+- Every other resource to delete is printed as not matched, with the reason: no resource of its type is created, none carries the same values (the resources of that type to create are named), or several do (each is named). It stays a delete and a create; where it is a rename, add its line to the mapping by hand.
+- An address decides nothing: two resources with similar labels and different values are not a pair.
+- The mapping file is what `generate-migration` reads.
 
 ### Run Actions (`run-actions`)
 
@@ -2423,7 +2425,9 @@ complete record of what the action was told. Every action is located and checked
 before any is spawned, so a missing `+x` on the fourth script stops the run before
 the first one starts. §6.13 has a worked script.
 
-Packs may declare actions too. Because `get-presets` downloads packs from a
+Packs may declare actions too. A pack's `run` names a file in the pack's own
+folder or below it; an absolute path, or one that `..` takes out of that folder,
+is refused, naming the pack file and the line. Because `get-presets` downloads packs from a
 public repository, every transpile warns, naming the declaring file, and three
 global switches exist:
 
@@ -2442,7 +2446,7 @@ for a step that must run *between* two resources inside one apply, use a
 §6.12 lists.
 
 ### Generate Migration (`generate-migration`)
-Generate a shell script with `tofu state mv` commands from a mapping YAML file.
+Generate a bash script with `tofu state mv` commands from a mapping YAML file.
 
 ```bash
 satz generate-migration mapping.yaml --output migrate.sh
@@ -2453,9 +2457,10 @@ satz generate-migration mapping.yaml --output migrate.sh
 - `--output <FILE>`: Path to output shell script (default: `migrate.sh`).
 
 **Under the Hood:**
-- Reads the mapping file generated by `scan-plan`.
-- Generates a shell script with `tofu state mv` commands that rename resources in the state.
-- The script can be reviewed and executed manually to perform the state migration.
+- Reads the mapping file `scan-plan` writes: one `<old address>: <new address>` line per move.
+- Writes a script that changes into `hcl_dir` and runs `<tf_tool> state mv` once per line, one second apart, retries a move the backend answers with 429, and ends with the count of moves made and failed, exiting 1 when one failed.
+- Each address, `tf_tool` and `hcl_dir` are written as one shell word in single quotes, so an address with a `for_each` key — `google_project_iam_member.grants["it's"]` — reaches `state mv` as it is.
+- The script is reviewed and run by hand.
 
 ## Development
 
