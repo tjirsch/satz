@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.125.0
 
 **Values the transpile left out or replaced are refused or written.** Each message names the
 file, the line and the resource; an estate that holds none of these forms transpiles to the
