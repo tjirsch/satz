@@ -1,0 +1,50 @@
+{
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "google_pubsub_topic.events_old",
+      "type": "google_pubsub_topic",
+      "change": {
+        "actions": ["delete"],
+        "before": { "name": "events", "project": "acme-infra-001" },
+        "after": null
+      }
+    },
+    {
+      "address": "google_pubsub_topic.events",
+      "type": "google_pubsub_topic",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "name": "events", "project": "acme-infra-001" }
+      }
+    },
+    {
+      "address": "google_pubsub_topic.by_team[\"team's\"]",
+      "type": "google_pubsub_topic",
+      "change": {
+        "actions": ["delete"],
+        "before": { "name": "team-events", "project": "acme-infra-001" },
+        "after": null
+      }
+    },
+    {
+      "address": "google_pubsub_topic.teams[\"team's\"]",
+      "type": "google_pubsub_topic",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "name": "team-events", "project": "acme-infra-001" }
+      }
+    },
+    {
+      "address": "google_storage_bucket.retired",
+      "type": "google_storage_bucket",
+      "change": {
+        "actions": ["delete"],
+        "before": { "name": "acme-retired", "project": "acme-infra-001" },
+        "after": null
+      }
+    }
+  ]
+}

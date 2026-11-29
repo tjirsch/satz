@@ -173,7 +173,8 @@ and in the maintainer's notes. Nothing in this file names a customer.
   three ways to disk, all in `src/fsx.rs`: `write_generated_satz` (composed whole,
   formatted), `write_edited_satz` (a splice; the author's layout stays, a formatted
   file stays formatted), `write_verbatim` (bytes satz copies). `fsx::write` refuses a
-  `.satz` path and `clippy.toml` disallows `std::fs::write` outside that module.
+  `.satz` path and `clippy.toml` disallows `std::fs::write`, `std::fs::File::create`,
+  `std::fs::OpenOptions::open`, `std::fs::copy` and `std::fs::rename` outside that module.
 - **One word for one thing (ADR 0095).** `docs/glossary.md` names each thing satz,
   its docs, satz-studio and the texts satz writes talk about. A term it defines is used
   for its thing; where an entry allows a second word, one of the two is used and no
@@ -228,8 +229,10 @@ and in the maintainer's notes. Nothing in this file names a customer.
   successor named. These pages are not on the site: `build-site.py` reads
   `docs/*.md` only, so a record implies no navigation decision.
 - **Docs are derived from the parser, not from intent.** Every example in
-  `docs/language.md` transpiles; where the doc and the parser disagree, the
-  parser is right and the doc is a bug.
+  `docs/language.md` transpiles; what `cargo test` holds of that is the parse — every
+  fence marked `satz` parses with satz-core's parser (`src/language_examples.rs`), and a
+  fence marked `satz-fragment` is an excerpt the test does not read. Where the doc and
+  the parser disagree, the parser is right and the doc is a bug.
 - **Docs say what satz does, now (2026-09-11).** Facts in the present
   tense: what a command, statement or pack does and what it refuses. No history —
   versions, dates, "used to", "since vX", "no longer", how a rule came about;
@@ -272,7 +275,7 @@ and in the maintainer's notes. Nothing in this file names a customer.
   guesses (one candidate resolves, many is ambiguous), and `--execute` writes
   verified ids back as `"import-id"` — the only adoption surface in the
   language. `adopt-org-policies` is an alias.
-- Compliance plane: `require` is text only and judges the DECLARED estate;
+- Compliance plane: `require` prints text or JSON (`--format text|json`) and judges the DECLARED estate;
   `report-compliance` verifies witnesses through Cloud Asset Inventory and
   compares organization policies by VALUE — a policy that exists but is switched off
   reads NOT ENFORCED, which outranks DRIFTED. `--prowler` reads the OCSF export

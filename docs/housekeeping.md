@@ -517,11 +517,26 @@ import blocks), hcl shape (converted, then `tofu validate`;
 configuration that asks for the organization, in `tests/smoke/tf-handwritten/`; and `--wrap-all`),
 the refusal a `.yaml` estate gets from `import` and from `transpile`, `adopt` (a
 sign-in error without a sign-in file), `scan` against a stand-in `checkov` that prints a
-report, the MCP server, then `cargo test`. Of the server's 36 tools the matrix holds
+report, `scan-plan` and `generate-migration` over the plan in
+`tests/smoke/state-migration/plan.json` (the generated script is run against a stand-in
+for the tool), `completion` for each shell, `open-readme` against a stand-in for the
+system's opener, `update-schema` against a stand-in for `tofu` that prints a schema,
+the MCP server, then `cargo test`. Of the server's 36 tools the matrix holds
 `tools/list` to the exact set and calls 35; `satz_check_presets` downloads the library
 to compare, so it is in the listed set and is not called. The providers every `tofu init` needs are
 downloaded once, into `TF_PLUGIN_CACHE_DIR` (default
 `~/.cache/satz-smoke/tofu-plugins`).
+
+Six commands do their work against an organization, GitHub or Google's Discovery
+service, which the matrix does not reach. It runs each up to the refusal and holds the
+message, and that nothing was written:
+
+| command | what the matrix holds | what it does not run |
+|---|---|---|
+| `export-organizational-policies`, `diff-organizational-policies`, `report-organizational-policies` | with nobody signed in the command fails naming the sign-in, and its output file is not written | the read of the organization's policies, the pack, the diff and the report |
+| `adopt-org-policies` (and `--dry-run`) | with nobody signed in it fails naming the sign-in, and the estate file is unchanged | the lookup of the live policies, the activation and the import ids |
+| `map-types` | without an import configuration it fails naming `import-config.yaml` and writes no `type-map.yaml` | the Discovery Document fetch and the field map |
+| `self-update --check-only` | when GitHub is not reached it prints the version it runs, fails naming the request, and names no latest version | the release query, the installer download, its checksum and the install |
 
 ```bash
 scripts/smoke.sh                 # builds target/release/satz first

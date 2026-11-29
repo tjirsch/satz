@@ -3814,6 +3814,124 @@ grep -q 'UNAVAILABLE' tmp/fleet/out.txt || fail "a missing checkout was not repo
 run_v1 1 "--require-all" --roster tmp/fleet/roster.md --require-all
 grep -q 'never checked' tmp/fleet/out.txt || fail "--require-all did not fail on an unchecked estate:\n$(cat tmp/fleet/out.txt)"
 
+step "scan-plan and generate-migration: a rename is paired by its identity, an unpaired delete is named, and the script hands each address over as one word"
+"$satz" --config . scan-plan state-migration/plan.json --output tmp/mapping.yaml > tmp/scan-plan.txt 2>&1 \
+  || fail "scan-plan failed:\n$(cat tmp/scan-plan.txt)"
+grep -qx '2 state move(s) out of 3 resource(s) to delete and 2 to create' tmp/scan-plan.txt \
+  || fail "scan-plan did not count the plan:\n$(cat tmp/scan-plan.txt)"
+grep -qx 'google_pubsub_topic.events_old: google_pubsub_topic.events' tmp/mapping.yaml \
+  || fail "scan-plan did not pair the topic with the one of the same name and project:\n$(cat tmp/mapping.yaml)"
+grep -q "by_team\[\"team's\"\]" tmp/mapping.yaml && grep -q "teams\[\"team's\"\]" tmp/mapping.yaml \
+  || fail "scan-plan did not pair the keyed topic:\n$(cat tmp/mapping.yaml)"
+[ "$(grep -c . tmp/mapping.yaml)" = 2 ] || fail "the mapping holds a line that is no pair:\n$(cat tmp/mapping.yaml)"
+grep -q '^not matched (1)' tmp/scan-plan.txt \
+  && grep -qx '  google_storage_bucket.retired: the plan creates no google_storage_bucket' tmp/scan-plan.txt \
+  || fail "scan-plan did not name the delete it could not pair, with the reason:\n$(cat tmp/scan-plan.txt)"
+if grep -q 'google_storage_bucket' tmp/mapping.yaml; then fail "a delete nothing pairs with is in the mapping:\n$(cat tmp/mapping.yaml)"; fi
+"$satz" --config . generate-migration tmp/mapping.yaml --output tmp/migrate.sh > tmp/generate-migration.txt 2>&1 \
+  || fail "generate-migration failed:\n$(cat tmp/generate-migration.txt)"
+# the address holds a `'`, which ends a single-quoted word: it is written '\'' inside one
+grep -qF "mv_state 'google_pubsub_topic.by_team[\"team'\\''s\"]' 'google_pubsub_topic.teams[\"team'\\''s\"]'" tmp/migrate.sh \
+  || fail "generate-migration did not quote the address that holds a quote:\n$(grep mv_state tmp/migrate.sh)"
+# and the script, run against a stand-in for the tool, hands every address over whole
+rm -rf tmp/fake-state-mv tmp/migrate-hcl && mkdir -p tmp/fake-state-mv tmp/migrate-hcl
+printf '#!/bin/sh\nprintf "%%s|%%s|%%s|%%s|%%s\\n" "$#" "$1" "$2" "$3" "$4" >> "$STATE_MV_LOG"\n' > tmp/fake-state-mv/tofu
+chmod +x tmp/fake-state-mv/tofu
+sed "s|^HCL_DIR=.*|HCL_DIR='$PWD/tmp/migrate-hcl'|" tmp/migrate.sh > tmp/migrate-run.sh
+STATE_MV_LOG="$PWD/tmp/state-mv.log" PATH="$PWD/tmp/fake-state-mv:$PATH" bash tmp/migrate-run.sh > tmp/migrate-run.txt 2>&1 \
+  || fail "the generated script failed against a tool that moves everything:\n$(cat tmp/migrate-run.txt)"
+grep -qxF "4|state|mv|google_pubsub_topic.by_team[\"team's\"]|google_pubsub_topic.teams[\"team's\"]" tmp/state-mv.log \
+  || fail "the address that holds a quote did not reach \`state mv\` as one word:\n$(cat tmp/state-mv.log)"
+grep -qxF "4|state|mv|google_pubsub_topic.events_old|google_pubsub_topic.events" tmp/state-mv.log \
+  || fail "the plain move did not reach \`state mv\`:\n$(cat tmp/state-mv.log)"
+grep -qx 'state moves: 2 moved, 0 failed (of 2)' tmp/migrate-run.txt \
+  || fail "the generated script did not end with the count of moves:\n$(cat tmp/migrate-run.txt)"
+
+step "completion: a script for each shell on stdout, and a shell it does not know is refused"
+for sh_marker in "bash:_satz()" "zsh:#compdef satz" "fish:__fish_satz" "powershell:Register-ArgumentCompleter"; do
+  sh="${sh_marker%%:*}"; marker="${sh_marker#*:}"
+  "$satz" completion "$sh" > "tmp/completion.$sh" 2> "tmp/completion.$sh.err" \
+    || fail "completion $sh failed:\n$(cat "tmp/completion.$sh.err")"
+  grep -qF -- "$marker" "tmp/completion.$sh" || fail "completion $sh printed no $sh script (no '$marker'):\n$(head -5 "tmp/completion.$sh")"
+  grep -q 'report-compliance' "tmp/completion.$sh" || fail "the $sh completion script does not complete the commands"
+done
+"$satz" completion nushell > tmp/completion.unknown 2>&1 && fail "completion took a shell it has no script for"
+grep -q "Unknown shell 'nushell'. Supported shells: bash, zsh, fish, powershell" tmp/completion.unknown \
+  || fail "the refusal of an unknown shell does not name the supported ones:\n$(cat tmp/completion.unknown)"
+
+step "open-readme: the documentation site is handed to the system's opener, and an opener that fails is an error"
+docs_url="$(sed -n 's/^pub(crate) const DOCS_URL: &str = "\(.*\)";$/\1/p' "$root/src/github.rs")"
+[ -n "$docs_url" ] || fail "could not read DOCS_URL from src/github.rs"
+rm -rf tmp/fake-open && mkdir -p tmp/fake-open
+for opener in open xdg-open; do
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >> "$OPENED_LOG"\nexit "${OPENER_EXIT:-0}"\n' > "tmp/fake-open/$opener"
+  chmod +x "tmp/fake-open/$opener"
+done
+OPENED_LOG="$PWD/tmp/opened.log" PATH="$PWD/tmp/fake-open:$PATH" "$satz" open-readme > tmp/open-readme.txt 2>&1 \
+  || fail "open-readme failed:\n$(cat tmp/open-readme.txt)"
+grep -qxF "$docs_url" tmp/opened.log || fail "open-readme did not open $docs_url:\n$(cat tmp/opened.log 2>/dev/null)"
+OPENER_EXIT=3 OPENED_LOG="$PWD/tmp/opened.log" PATH="$PWD/tmp/fake-open:$PATH" "$satz" open-readme > tmp/open-readme-fail.txt 2>&1 \
+  && fail "open-readme reported success although the opener failed"
+grep -q "could not open $docs_url" tmp/open-readme-fail.txt || fail "open-readme did not say what it could not open:\n$(cat tmp/open-readme-fail.txt)"
+
+step "update-schema: the schema the tool prints is written per provider; one for another provider is refused"
+# `update-schema` runs `<tf_tool> init` (the provider download) and `<tf_tool> providers schema -json`.
+# The stand-in answers for the provider main.tf asks for, or — SCHEMA_OF set — for that one.
+rm -rf tmp/update-schema && mkdir -p tmp/update-schema/bin
+cat > tmp/update-schema/bin/tofu <<'TOFU'
+#!/bin/sh
+[ "$1" = init ] && exit 0
+source="${SCHEMA_OF:-$(sed -n 's/^ *source = "\(.*\)"$/\1/p' main.tf)}"
+printf '{"format_version":"1.0","provider_schemas":{"registry.opentofu.org/%s":{"resource_schemas":{}}}}\n' "$source"
+TOFU
+chmod +x tmp/update-schema/bin/tofu
+printf 'yaml_dir = "yaml"\nschema_dir = "schemas"\ngoogle_providers = ["google", "google-beta"]\nprovider_version = "7.14.1"\n' > tmp/update-schema/config.toml
+(cd tmp/update-schema && "$satz" --config . update-schema --tf-tool "$PWD/bin/tofu" > ../update-schema.txt 2>&1) \
+  || fail "update-schema failed:\n$(cat tmp/update-schema.txt)"
+for provider in google google-beta; do
+  grep -q "\"registry.opentofu.org/hashicorp/$provider\"" "tmp/update-schema/schemas/$provider.json" 2>/dev/null \
+    || fail "update-schema did not write the $provider schema:\n$(cat tmp/update-schema.txt)"
+  grep -q "Updating schema for $provider version 7.14.1" tmp/update-schema.txt || fail "update-schema did not name $provider and the version of the config:\n$(cat tmp/update-schema.txt)"
+done
+[ -z "$(find tmp/update-schema -name '.temp_schema_gen_*')" ] || fail "update-schema left its working folder behind"
+(cd tmp/update-schema && SCHEMA_OF=hashicorp/google "$satz" --config . update-schema --providers google-beta --tf-tool "$PWD/bin/tofu" > ../update-schema-wrong.txt 2>&1) \
+  && fail "update-schema took the google schema as google-beta's"
+grep -q "delivered the wrong provider" tmp/update-schema-wrong.txt || fail "update-schema did not say that the schema is another provider's:\n$(cat tmp/update-schema-wrong.txt)"
+
+# The commands below work against an organization, GitHub or Google's Discovery service,
+# and the matrix runs offline: what it holds of each is the refusal — with the reason, and
+# with nothing written — when there is nobody signed in or nothing answers.
+# docs/housekeeping.md (`smoke.sh` — the command matrix) names them.
+step "the organization policy commands refuse with nobody signed in, naming the sign-in, and write nothing"
+live_refusal() { # <what it must not leave behind, or ""> <command and arguments…>
+  local leaves="$1"; shift
+  if GOOGLE_APPLICATION_CREDENTIALS=/nonexistent "$satz" --config . "$@" > tmp/live-refusal.txt 2>&1; then
+    fail "$1 must not succeed with nobody signed in:\n$(cat tmp/live-refusal.txt)"
+  fi
+  grep -qi 'credential\|token\|auth\|sign' tmp/live-refusal.txt || fail "$1 failed for a reason other than the sign-in:\n$(cat tmp/live-refusal.txt)"
+  [ -z "$leaves" ] || [ ! -e "$leaves" ] || fail "$1 was refused and still wrote $leaves"
+}
+live_refusal yaml/smoke-orgpolicies-export.satz export-organizational-policies smoke.satz --output smoke-orgpolicies-export.satz
+live_refusal tmp/org-diff.md diff-organizational-policies smoke.satz --format markdown --out tmp/org-diff.md
+live_refusal tmp/org-report.md report-organizational-policies smoke.satz --format markdown --out tmp/org-report.md
+cp yaml/smoke.satz tmp/smoke-before-adopt.satz
+live_refusal "" adopt-org-policies smoke.satz --dry-run
+live_refusal "" adopt-org-policies smoke.satz
+cmp -s yaml/smoke.satz tmp/smoke-before-adopt.satz || fail "adopt-org-policies was refused and still changed the estate"
+
+step "map-types without an import configuration and self-update without GitHub are errors that say so"
+rm -rf tmp/map-types && mkdir -p tmp/map-types/presets
+printf 'yaml_dir = "yaml"\nschema_dir = "schemas"\npresets_dir = "presets"\n' > tmp/map-types/config.toml
+(cd tmp/map-types && "$satz" --config . map-types > ../map-types.txt 2>&1) && fail "map-types ran without an import configuration"
+grep -q 'import-config.yaml' tmp/map-types.txt || fail "map-types did not name the import configuration it lacks:\n$(cat tmp/map-types.txt)"
+[ ! -e tmp/map-types/presets/type-map.yaml ] || fail "map-types was refused and still wrote a type map"
+# a proxy nothing listens on: the request fails on this machine and reaches nobody
+env -u NO_PROXY -u no_proxy HTTPS_PROXY=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 \
+  "$satz" self-update --check-only > tmp/self-update.txt 2>&1 && fail "self-update --check-only succeeded without reaching GitHub"
+grep -q '^Current version: ' tmp/self-update.txt || fail "self-update did not print the version it runs:\n$(cat tmp/self-update.txt)"
+grep -q '^error: .*api.github.com' tmp/self-update.txt || fail "self-update did not name the request that failed:\n$(cat tmp/self-update.txt)"
+if grep -qi 'latest version\|up to date' tmp/self-update.txt; then fail "self-update named a latest version it never read:\n$(cat tmp/self-update.txt)"; fi
+
 step "documentation site renders (what pages.yml publishes)"
 uv run "$root/scripts/build-site.py" tmp/site >/dev/null || fail "scripts/build-site.py failed"
 for f in index.html docs/language.html presets/index.html; do [ -s "tmp/site/$f" ] || fail "site: $f missing"; done

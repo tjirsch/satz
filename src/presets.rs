@@ -20,12 +20,15 @@ use std::path::{Path, PathBuf};
 type BoxErr = Box<dyn std::error::Error>;
 
 /// The pristine upstream copy to compare against: an explicit `--pristine-dir`, the
-/// folder `[preset_library]` names, or one download per library and process.
+/// folder `[preset_library]` names, or the library on GitHub at the commit its branch or
+/// tag points at now.
 ///
-/// All three preset commands come through here, and a download happens ONCE per
-/// library: the fetch is cached for the life of the process, so a second caller inside
-/// one run costs no API quota. That quota is 60 requests/hour unauthenticated and
-/// shared with `self-update`, which is why every request is worth counting.
+/// All three preset commands come through here. Every call that reads GitHub asks for
+/// that commit — one API request — and a download happens once per commit and process
+/// ([`Downloads`]): a second caller costs the one request while the library has not
+/// moved, and a library that moved is fetched again. That quota is 60 requests/hour
+/// unauthenticated and shared with `self-update`, which is why every request is worth
+/// counting.
 ///
 /// A source that holds no pack is an error, never an empty comparison: against
 /// nothing, every command would report "nothing to do" and exit 0.
@@ -47,25 +50,109 @@ async fn pristine_source(pristine_dir: Option<PathBuf>, runtime: &crate::setting
             return Ok(dir);
         }
     };
-    let key = format!("{}@{}", repo.name, repo.git_ref.as_deref().unwrap_or("HEAD"));
-    if let Some(cached) = DOWNLOADED.lock().expect("the download cache lock is never poisoned").get(&key) {
-        return Ok(cached.clone());
+    let dir = DOWNLOADED
+        .fetch(&repo.name, || crate::github::presets_commit(&repo), |commit, dest| {
+            let repo = repo.clone();
+            async move { crate::github::download_presets(&repo, &commit, &dest).await }
+        })
+        .await?;
+    Ok(dir)
+}
+
+/// The downloads of a preset library this process holds: one folder per repository and
+/// commit, under `root`.
+///
+/// The key is the COMMIT, never the branch or tag: `satz mcp` lives for days, and a
+/// download kept under `main` would answer `satz_check_presets` from the library as it
+/// was at the first call. A folder is complete from the moment it is in `held` — a
+/// download is written into a folder of its own, created under a name nothing else has,
+/// and moved to its place when the last file is there — so two calls that start together
+/// each write their own and neither deletes the other's.
+struct Downloads {
+    root: PathBuf,
+    /// `<owner>/<repository>@<commit>` to the folder that holds that download
+    held: std::sync::Mutex<std::collections::BTreeMap<String, PathBuf>>,
+    /// numbers the folders this process downloads into
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl Downloads {
+    fn under(root: PathBuf) -> Downloads {
+        Downloads { root, held: std::sync::Mutex::new(std::collections::BTreeMap::new()), next: std::sync::atomic::AtomicU64::new(0) }
     }
-    let tmp = std::env::temp_dir().join(format!("satz-pristine-{}-{}", std::process::id(), key.replace(['/', '@'], "-")));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let n = crate::github::download_presets(&repo, &tmp).await?;
-    if !holds_a_pack(&tmp) {
-        return Err(format!(
-            "fetched {n} upstream file(s) from github.com/{} and not one .satz pack — nothing to compare against{}",
-            repo.name,
-            crate::github::PRISTINE_HINT
-        )
-        .into());
+
+    /// The folder holding the `presets/` of `repo` at the commit `resolve` answers:
+    /// the one this process already downloaded for that commit, else what `download`
+    /// writes into the folder it is handed.
+    ///
+    /// `resolve` is asked on every call, and its failure is the call's failure — offline
+    /// or out of quota, nothing says whether an earlier download is still the library, so
+    /// none is answered from.
+    async fn fetch<R, RF, D, DF>(&self, repo: &str, resolve: R, download: D) -> Result<PathBuf, String>
+    where
+        R: FnOnce() -> RF,
+        RF: std::future::Future<Output = Result<String, String>>,
+        D: FnOnce(String, PathBuf) -> DF,
+        DF: std::future::Future<Output = Result<u32, String>>,
+    {
+        let commit = resolve().await?;
+        let key = format!("{repo}@{commit}");
+        if let Some(dir) = self.held.lock().expect("the download cache lock is never poisoned").get(&key).filter(|dir| holds_a_pack(dir)) {
+            return Ok(dir.clone());
+        }
+        let own = self.new_folder()?;
+        // a download that failed leaves nothing behind; its own error is the one reported
+        let discard = |dir: &Path| {
+            let _ = std::fs::remove_dir_all(dir);
+        };
+        let n = match download(commit, own.clone()).await {
+            Ok(n) => n,
+            Err(e) => {
+                discard(&own);
+                return Err(e);
+            }
+        };
+        if !holds_a_pack(&own) {
+            discard(&own);
+            return Err(format!(
+                "fetched {n} upstream file(s) from github.com/{repo} and not one .satz pack — nothing to compare against{}",
+                crate::github::PRISTINE_HINT
+            ));
+        }
+        // stderr: `satz_check_presets` reaches this, and over MCP stdout is the protocol
+        eprintln!("Fetched {n} upstream preset file(s).");
+        let mut held = self.held.lock().expect("the download cache lock is never poisoned");
+        // a call that started beside this one and finished first: its folder is the one
+        // callers already read, so this download is the one dropped
+        if let Some(theirs) = held.get(&key).filter(|dir| holds_a_pack(dir)) {
+            discard(&own);
+            return Ok(theirs.clone());
+        }
+        let place = self.root.join(format!("satz-pristine-{}-{}", std::process::id(), key.replace(['/', '@'], "-")));
+        // nothing in `held` names it, so what is there is not this process's download:
+        // an earlier process that had this pid left it, or the system emptied it
+        if place.exists() {
+            crate::fsx::remove_dir_all(&place).map_err(|e| e.to_string())?;
+        }
+        crate::fsx::rename(&own, &place).map_err(|e| e.to_string())?;
+        held.insert(key, place.clone());
+        Ok(place)
     }
-    // stderr: `satz_check_presets` reaches this, and over MCP stdout is the protocol
-    eprintln!("Fetched {n} upstream preset file(s).");
-    DOWNLOADED.lock().expect("the download cache lock is never poisoned").insert(key, tmp.clone());
-    Ok(tmp)
+
+    /// A new, empty folder under `root` that nothing else holds: the next number this
+    /// process has not used, created by the operating system or refused when a folder of
+    /// that name exists, in which case the next number is tried.
+    fn new_folder(&self) -> Result<PathBuf, String> {
+        loop {
+            let n = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = self.root.join(format!("satz-pristine-{}-download-{n}", std::process::id()));
+            match crate::fsx::create_dir_new(&dir) {
+                Ok(()) => return Ok(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
 }
 
 /// Whether a directory tree holds at least one `.satz` file.
@@ -85,8 +172,8 @@ fn holds_a_pack(dir: &Path) -> bool {
     false
 }
 
-/// One download per library, by `<owner>/<repository>@<ref>`.
-static DOWNLOADED: std::sync::Mutex<std::collections::BTreeMap<String, PathBuf>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// The downloads of this process, in the system's temporary folder.
+static DOWNLOADED: std::sync::LazyLock<Downloads> = std::sync::LazyLock::new(|| Downloads::under(std::env::temp_dir()));
 
 #[cfg(test)]
 mod pristine_source_tests {
@@ -127,6 +214,124 @@ mod pristine_source_tests {
         std::fs::write(dir.join("other/y.satz"), "pack y version \"1.0\"\n").unwrap();
         assert_eq!(pristine_source(Some(dir.join("other")), &load()).await.unwrap(), dir.join("other"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const REPO: &str = "acme/presets";
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222111111111111111111111111111111111";
+
+    fn downloads(name: &str) -> Downloads {
+        let root = std::env::temp_dir().join(format!("satz-downloads-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        Downloads::under(root)
+    }
+
+    /// Stands in for GitHub: the commit a branch is at, and a library whose one pack
+    /// says which commit it was downloaded at. `count` is the number of downloads made.
+    async fn library_at(held: &Downloads, commit: &str, count: &std::sync::atomic::AtomicU32) -> Result<PathBuf, String> {
+        let commit = commit.to_string();
+        held.fetch(REPO, || async move { Ok(commit) }, |commit, dest| async move {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::fs::create_dir_all(dest.join("cis")).unwrap();
+            std::fs::write(dest.join("cis/first.satz"), format!("// {commit}\npack first version \"1.0\"\n")).unwrap();
+            // the other call runs here, as it does while a real download waits for GitHub
+            tokio::task::yield_now().await;
+            std::fs::write(dest.join("last.satz"), "pack last version \"1.0\"\n").unwrap();
+            Ok(2)
+        })
+        .await
+    }
+
+    fn folders(held: &Downloads) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&held.root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// The commit is the key: a branch that has not moved is answered from the download
+    /// this process holds, and one that moved is downloaded again, into another folder,
+    /// with the first one left as it is for a call still reading it.
+    #[tokio::test]
+    async fn a_library_is_downloaded_once_per_commit_and_again_when_its_branch_moved() {
+        let held = downloads("per-commit");
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let first = library_at(&held, FIRST, &count).await.unwrap();
+        assert_eq!(library_at(&held, FIRST, &count).await.unwrap(), first);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1, "an unchanged library was downloaded twice");
+        let second = library_at(&held, SECOND, &count).await.unwrap();
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2, "a library that moved was answered from the earlier download");
+        assert_ne!(first, second);
+        assert!(std::fs::read_to_string(first.join("cis/first.satz")).unwrap().contains(FIRST));
+        assert!(std::fs::read_to_string(second.join("cis/first.satz")).unwrap().contains(SECOND));
+        let pid = std::process::id();
+        assert_eq!(folders(&held), [format!("satz-pristine-{pid}-acme-presets-{FIRST}"), format!("satz-pristine-{pid}-acme-presets-{SECOND}")]);
+        let _ = std::fs::remove_dir_all(&held.root);
+    }
+
+    /// Offline or out of quota, the commit is not known, so nothing says the download
+    /// this process holds is still the library: the call fails with the reason.
+    #[tokio::test]
+    async fn a_commit_that_cannot_be_resolved_fails_the_call_beside_a_held_download() {
+        let held = downloads("unresolved");
+        let count = std::sync::atomic::AtomicU32::new(0);
+        library_at(&held, FIRST, &count).await.unwrap();
+        let refused = held
+            .fetch(REPO, || async { Err("GitHub API rate limit reached (60 requests/hour, unauthenticated). Retry in ~48 minutes.".to_string()) }, |_, _| async {
+                panic!("nothing is downloaded at a commit nobody named")
+            })
+            .await
+            .unwrap_err();
+        assert!(refused.starts_with("GitHub API rate limit reached"), "{refused}");
+        let _ = std::fs::remove_dir_all(&held.root);
+    }
+
+    /// Two calls that start together each write a folder of their own; both end with the
+    /// same complete library, and the download that lost is gone.
+    #[tokio::test]
+    async fn two_first_calls_at_once_do_not_delete_each_others_download() {
+        let held = downloads("at-once");
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let (a, b) = tokio::join!(library_at(&held, FIRST, &count), library_at(&held, FIRST, &count));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2, "the two calls did not run beside each other");
+        assert_eq!(a, b);
+        assert!(a.join("cis/first.satz").is_file() && a.join("last.satz").is_file(), "the library both calls read is incomplete");
+        assert_eq!(folders(&held), [format!("satz-pristine-{}-acme-presets-{FIRST}", std::process::id())]);
+        let _ = std::fs::remove_dir_all(&held.root);
+    }
+
+    /// A download that fails, or one that brought no pack, is refused and leaves no
+    /// folder; a folder an earlier process left at the cache place is replaced, and a
+    /// held download whose folder the system emptied is fetched again.
+    #[tokio::test]
+    async fn a_failed_download_leaves_nothing_and_a_folder_nobody_holds_is_replaced() {
+        let held = downloads("failed");
+        let failed = held.fetch(REPO, || async { Ok(FIRST.to_string()) }, |_, dest| async move {
+            std::fs::write(dest.join("half.satz"), "pack half version \"1.0\"\n").unwrap();
+            Err("Failed to download presets/x.satz: connection reset".to_string())
+        });
+        assert_eq!(failed.await.unwrap_err(), "Failed to download presets/x.satz: connection reset");
+        let empty = held.fetch(REPO, || async { Ok(FIRST.to_string()) }, |_, dest| async move {
+            std::fs::write(dest.join("README.md"), "no pack").unwrap();
+            Ok(1)
+        });
+        let e = empty.await.unwrap_err();
+        assert!(e.starts_with("fetched 1 upstream file(s) from github.com/acme/presets and not one .satz pack"), "{e}");
+        assert_eq!(folders(&held), Vec::<String>::new());
+
+        let place = held.root.join(format!("satz-pristine-{}-acme-presets-{FIRST}", std::process::id()));
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join("stale.satz"), "pack stale version \"1.0\"\n").unwrap();
+        let count = std::sync::atomic::AtomicU32::new(0);
+        assert_eq!(library_at(&held, FIRST, &count).await.unwrap(), place);
+        assert!(!place.join("stale.satz").exists(), "a folder left by another process was read as the library");
+
+        std::fs::remove_dir_all(&place).unwrap();
+        assert_eq!(library_at(&held, FIRST, &count).await.unwrap(), place);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2, "a download the system emptied was answered from");
+        assert!(place.join("last.satz").is_file());
+        let _ = std::fs::remove_dir_all(&held.root);
     }
 }
 
