@@ -13,6 +13,24 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**An estate that binds no organization id writes no HCL code that stands under the
+organization.** A folder with no `parent`, a project in no folder that states no `org_id`,
+a top-level `google_organization_iam_member` map, an organization policy with no `parent`
+and every other resource that names no organization, folder or project were written under
+an empty id (`parent = "organizations/"`, `org_id = ""`) when `customer_organization_id`
+had no value, and a group under `customers/` when `customer_id` had none. A transpile that
+writes the HCL code — `satz transpile`, with `--plan` or `--apply` or without — now writes
+nothing and says `no HCL code is written: …`, naming the resources. Bind the two params in
+`params { }`: `satz init` derives both from the sign-in, and `satz interview` asks for
+them. `satz transpile --check`, the interview and `add-preset` judge such an estate as
+before, so an estate whose questions are still open is worked on as it was. A tenant that
+has no organization yet goes through `satz bootstrap <estate> --greenfield`, which creates
+the first project without a parent, waits for the organization and writes its id into the
+estate before it transpiles; that path is unchanged. An estate that binds both params
+writes the same HCL code as before.
+
 ### v0.125.0
 
 **Values the transpile left out or replaced are refused or written.** Each message names the

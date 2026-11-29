@@ -320,7 +320,11 @@ yet, and uses the second trigger:
    as the fallback.
 
 An estate whose `customer_organization_id` has no value (`none`) or is empty fails with exactly this guidance
-instead of a bare "missing organization id".
+instead of a bare "missing organization id". A transpile of such an estate
+writes no HCL code when anything would stand under the organization — a folder with no
+`parent`, a project in no folder, a grant on the organization — and names the same two
+ways out; `satz transpile --check` and the interview still judge it, and with
+`--greenfield` the id is in the estate before the transpile runs.
 
 ### Transpile, plan, apply
 

@@ -1476,6 +1476,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 return Ok(());
             }
+            if apply {
+                // An apply refuses an estate with open questions, and says which, before
+                // anything is written: the refusal that names them is the one to read.
+                if let Err(e) = crate::questions::require_complete(&input_path, &runtime_config, "apply") {
+                    return Err(e.into());
+                }
+            }
             let base_output_path = hcl_target(output.as_deref(), &runtime_config);
             for p in write_hcl(&out, &base_output_path, Path::new(&runtime_config.interfaces_dir), &input)? {
                 println!("Created {}", p.display());
@@ -4290,6 +4297,11 @@ pub(crate) fn prerequisites_write(
 /// interfaces into `interfaces_dir`. Returns the files written. `estate` is what the
 /// provenance line names. The CLI and the MCP `satz_transpile` tool both write through here.
 pub(crate) fn write_hcl(out: &PipelineBOut, dir: &Path, interfaces_dir: &Path, estate: &str) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+    // An estate may be judged with its identity still open; what it would write under an
+    // organization or a directory with no id is not put on disk for a plan to read.
+    if let Some(refusal) = crate::manifest::under_nothing_refusal(&out.manifest) {
+        return Err(refusal.into());
+    }
     if !dir.exists() {
         fsx::create_dir_all(dir)?;
     }
