@@ -3844,7 +3844,7 @@ dependencies = [
 
 [[package]]
 name = "satz"
-version = "0.125.0"
+version = "0.125.1"
 dependencies = [
  "clap",
  "clap_complete",
