@@ -190,8 +190,8 @@ async fn resolve_greenfield_parent(
         let names: Vec<&str> =
             orgs.iter().filter_map(|o| o.get("name").and_then(|n| n.as_str())).collect();
         return Err(format!(
-            "{} organization(s) are already visible ({}) — fill `customer_organization_id` (or run \
-             `satz init --from-live`) instead of --greenfield",
+            "{} organization(s) are already visible ({}) — fill `customer_organization_id` (`satz init` derives it from your sign-in) \
+             instead of --greenfield",
             orgs.len(),
             names.join(", ")
         )
@@ -574,7 +574,7 @@ pub async fn bootstrap(
 
     if !org_known && !greenfield {
         return Err("no organization id in the estate: `customer_organization_id` is empty — there is no organization to install into.\n\
-             If the organization exists: `satz init --from-live` derives the id from your sign-in, or fill the param.\n\
+             If the organization exists: `satz init` derives the id from your sign-in, or fill the param.\n\
              If this is a brand-new tenant (directory + billing, no organization yet), run\n\
              `satz bootstrap <estate> --greenfield`: it creates the infrastructure project WITHOUT a parent — the\n\
              documented trigger for Google's organization auto-provisioning — waits for the organization,\n\

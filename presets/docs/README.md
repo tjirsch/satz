@@ -98,7 +98,7 @@ One page per pristine pack, derived from the pack file by `satz doc-presets`, in
 
 | pack | version | what it does | resources | claims |
 |---|---|---|---|---|
-| [`ci.verification_runner`](verification-runner.md) | 1.2 | Watches an estate's repository: every push must still transpile, every night the live organization must still match. | 7 | — |
+| [`ci.verification_runner`](verification-runner.md) | 1.3 | Watches an estate's repository: every push must still transpile, every night the live organization must still match. | 7 | — |
 | [`ci.verification_runner_grant`](verification-runner-grant.md) | 1.2 | Lets a verification runner act as the estate account. | 1 | — |
 
 ## Framework coverage

@@ -352,7 +352,7 @@ second kind.
 | `check-wording.sh` | gate | report every line of the tracked text that uses a wording `docs/glossary.md` rules out; the patterns, each with what to say, are `check-wording.txt`; CI on every pull request and every push to `main` (`names-gate.yml`), `--staged` from the pre-commit hook |
 | `update-third-party-licenses.sh` | helper | regenerate `THIRD-PARTY-LICENSES.md`, the license text of every crate built into satz, from `Cargo.lock` with `cargo about`; `--check` fails on a stale file or a license outside the allow-list. CI runs `--check` in the `checks` job |
 | `check-release-assets.sh` | gate | hold a published release to the files cargo-dist planned for it — every artifact of the manifest's `releases[].artifacts`, and `dist-manifest.json` — and fail naming each one the release lacks; the Release workflow runs it after every release (`check-release-assets.yml`, a post-announce job, which first attaches the run's own `dist-manifest.json` when the release lacks it) |
-| `check-grammar.sh` | gate | hold the tree-sitter grammar `editors/zed/extension.toml` pins against the parser: every keyword in `STATEMENT_KEYWORDS` must be a node the grammar declares, and every `.satz` under `presets/`, `tests/` and `examples/` must parse with no `ERROR` or `MISSING` node; CI runs it on every PR and every push to `main` (`smoke.yml`, job `grammar`) |
+| `check-grammar.sh` | gate | hold the tree-sitter grammar `editors/zed/extension.toml` pins against the parser: every keyword in `STATEMENT_KEYWORDS` must be a node the grammar declares, and every `.satz` under `presets/`, `packs/`, `tests/` and `examples/` must parse with no `ERROR` or `MISSING` node; CI runs it on every PR and every push to `main` (`smoke.yml`, job `grammar`) |
 
 ## `check-names.sh` — the privacy gate
 
@@ -962,7 +962,7 @@ than remembered: the unit test `statement_keywords_are_the_parser_s_own_dispatch
 the dispatch in `parse` out of the source between its two markers and fails when the two
 differ, so a statement the parser gains reaches this gate.
 
-**The files.** Every `*.satz` under `presets/`, `tests/` and `examples/` is parsed with the grammar,
+**The files.** Every `*.satz` under `presets/`, `packs/`, `tests/` and `examples/` is parsed with the grammar,
 failing on any `ERROR` or `MISSING` node; `*.diff.satz` files are unified diffs and are
 skipped. `GRAMMAR=<path>` uses a local checkout of the grammar instead of cloning. It
 needs the tree-sitter CLI (`brew install tree-sitter-cli`) or `node`, through which it
