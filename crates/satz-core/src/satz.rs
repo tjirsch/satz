@@ -940,6 +940,35 @@ fn lit_str(parts: &[StrPart], line: usize, what: &str) -> Result<String, SatzErr
     }
 }
 
+/// The inside of one HCL template sequence, copied verbatim into `out`: from the character
+/// after its `${` or `%{` at `start` to the `}` that closes it. Braces nest — an object
+/// `{ a = 1 }` inside it does not end it — and a quoted string inside it is a string of its
+/// own (`scan_hcl_string`), whose braces and quotes count for nothing here. Returns the
+/// index after the closing `}`, or `None` when the text ends before it. The emitter reads
+/// a value's `${…}` through this, so a sequence ends at the same `}` in an `hcl { }` block
+/// and in a value.
+pub fn scan_template_sequence(b: &[char], start: usize, line: &mut usize, out: &mut String, nesting: usize) -> Result<Option<usize>, SatzError> {
+    let mut i = start;
+    let mut depth = 1usize;
+    while depth > 0 {
+        match b.get(i) {
+            None => return Ok(None),
+            Some('"') => i = scan_hcl_string(b, i, line, out, nesting + 1)?,
+            Some(&ch) => {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    '\n' => *line += 1,
+                    _ => {}
+                }
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    Ok(Some(i))
+}
+
 /// One quoted HCL string, copied verbatim into `out`: from the `"` at `open` to the `"`
 /// that closes it. A `${ … }` or `%{ … }` inside it is a template sequence, whose braces
 /// nest and which may hold strings of its own — `"${replace("x", "}", "")}"` is one
@@ -975,24 +1004,10 @@ fn scan_hcl_string(b: &[char], open: usize, line: &mut usize, out: &mut String, 
             }
             c @ ('$' | '%') if b.get(i + 1) == Some(&'{') => {
                 out.extend([c, '{']);
-                i += 2;
-                let mut depth = 1usize;
-                while depth > 0 {
-                    match b.get(i) {
-                        None => return err(open_line, "unterminated template sequence in a string inside an hcl block — a `${` or `%{` without its `}`"),
-                        Some('"') => i = scan_hcl_string(b, i, line, out, nesting + 1)?,
-                        Some(&ch) => {
-                            match ch {
-                                '{' => depth += 1,
-                                '}' => depth -= 1,
-                                '\n' => *line += 1,
-                                _ => {}
-                            }
-                            out.push(ch);
-                            i += 1;
-                        }
-                    }
-                }
+                i = match scan_template_sequence(b, i + 2, line, out, nesting)? {
+                    Some(end) => end,
+                    None => return err(open_line, "unterminated template sequence in a string inside an hcl block — a `${` or `%{` without its `}`"),
+                };
             }
             ch => {
                 if ch == '\n' {
@@ -4954,9 +4969,9 @@ mod inputs_tests {
     /// also a param are refused naming both lines.
     #[test]
     fn inputs_parse_like_params_with_the_comment_as_the_description() {
-        let f = parse("estate t\n\ninputs {\n  // the four-digit cost center\n  // the project is billed to\n  cost_centre = \"4711\"\n  stage       = \"dev\"\n  retention   = 7\n  regions     = [\"europe-west3\"]\n}\n").unwrap();
+        let f = parse("estate t\n\ninputs {\n  // the four-digit cost center\n  // the project is billed to\n  cost_center = \"4711\"\n  stage       = \"dev\"\n  retention   = 7\n  regions     = [\"europe-west3\"]\n}\n").unwrap();
         let names: Vec<&str> = f.inputs.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["cost_centre", "stage", "retention", "regions"]);
+        assert_eq!(names, ["cost_center", "stage", "retention", "regions"]);
         assert_eq!(f.inputs[0].description.as_deref(), Some("the four-digit cost center the project is billed to"));
         assert_eq!(f.inputs[1].description, None, "a blank or code line above is no description");
         assert_eq!(f.inputs[0].line, 6);
@@ -4972,8 +4987,8 @@ mod inputs_tests {
         assert!(e.msg.contains("params: `x` is also an input (line 3)"), "{}", e.msg);
         // the canonical form carries an input as a value of the contract and as structure
         let c = canonical_parts(&f);
-        assert!(c.params.iter().any(|(n, _)| n == "cost_centre"), "{:?}", c.params);
-        assert!(c.body.contains("input(cost_centre)\n"), "{}", c.body);
+        assert!(c.params.iter().any(|(n, _)| n == "cost_center"), "{:?}", c.params);
+        assert!(c.body.contains("input(cost_center)\n"), "{}", c.body);
     }
 }
 

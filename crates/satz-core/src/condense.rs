@@ -373,8 +373,8 @@ mod tests {
         assert_eq!(grant_form("google_folder_iam_member", &["folder", "role", "member"]), GrantForm::Node);
         assert_eq!(grant_form("google_storage_bucket_iam_member", &["bucket", "role", "member"]), GrantForm::Pinned("bucket".into()));
         assert_eq!(grant_form("google_service_account_iam_member", &["service_account_id", "member", "role"]), GrantForm::Pinned("service_account_id".into()));
-        assert_eq!(grant_form("google_x_iam_member", &["a", "b", "role", "member"]), GrantForm::Labelled, "two scope attributes: no pin");
-        assert_eq!(grant_form("google_x_iam_member", &[]), GrantForm::Labelled, "no schema: no pin");
+        assert_eq!(grant_form("google_x_iam_member", &["a", "b", "role", "member"]), GrantForm::Labeled, "two scope attributes: no pin");
+        assert_eq!(grant_form("google_x_iam_member", &[]), GrantForm::Labeled, "no schema: no pin");
     }
 
     #[test]

@@ -13,6 +13,100 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**Values the transpile left out or replaced are refused or written.** Each message names the
+file, the line and the resource; an estate that holds none of these forms transpiles to the
+same HCL code as before, and nothing a plan shows changes.
+
+- **A list on a block that holds something other than objects.** On a key the provider schema
+  declares as a block, `lifecycle_rule = ["x", 5]` wrote no block at all, and a text or a number
+  on such a key (`condition = "x"`) was left out the same way. Both are refused: `` `lifecycle_rule`
+  is a block, and a list on it holds one object `{ … }` per block `` and `` `condition` is a block,
+  written `condition { … }` ``. Write one object per block — `lifecycle_rule = [{ … }, { … }]` — or
+  the block with braces. An organization policy's `rules = ["x"]` is refused the same way: a rule
+  is an object.
+- **A key the provider does not have, inside one object written on a block key.**
+  `lifecycle_rule = { bogus_key = 1 }` was written to `main.tf` as it stood. The object is checked
+  like the block written with braces and like each object of a list: `google_storage_bucket
+  lifecycle_rule: unknown key `bogus_key``. Correct the key to the provider's argument, or delete
+  it.
+- **An entry of `project_service` in no form satz reads.** A number, or an object without
+  `service`, was left out, and `project_service = "compute.googleapis.com"` without the brackets
+  enabled nothing. They are refused: `an entry of `project_service` is a service in quotes
+  ("compute.googleapis.com") or an object `{ service = "compute.googleapis.com" … }`` and
+  `` `project_service` is a list of services ``. Write the list, each entry in one of the two
+  forms.
+- **An entry of a group's `member`, `manager` or `owner` in no form satz reads.** A number, or an
+  object without `id`, created no membership, and so did an object written in place of the list
+  (`owner = { id = "…" }`). They are refused: `` `member`: an entry is a member in quotes
+  ("user:a@example.com") or an object `{ id = "user:a@example.com" "import-id" = "…" }` `` and
+  `` `owner` is a list of members, or one member in quotes ``. Write the member in quotes, or the
+  object with its `id`, inside the list.
+- **A group's `email` or `id` that is not text.** The group was written under `<label>@<domain>`
+  instead. It is refused: `` `email` is text, got … ``. Write the address in quotes.
+- **A `lifecycle` that is not a block, and an `ignore_changes` or `replace_triggered_by` entry
+  that names nothing.** `lifecycle = 5` was left out on a folder, a project and a group and written
+  as an argument on every other resource; an entry that is a number, or text that is no attribute
+  name or reference (`"a b c"`), was dropped from the list. They are refused: `` `lifecycle` is a
+  block, written `lifecycle { … }` `` and `` `lifecycle.ignore_changes`: an entry is an attribute
+  name or a reference in quotes ("labels", "google_folder.x.name") ``. Write the block, and each
+  entry as the attribute's name in quotes; `ignore_changes = "all"` stays the one-word form.
+- **A project's `project_id` that is not text, and a project that states `org` and `org_id`.**
+  The first was refused as `has no project_id`; it now says what it found: `` `project_id` is
+  text, got the number … ``. Write the id in quotes. `org` and `org_id` together are refused:
+  write one of them.
+- **A grant map that names its scope, declared under two different projects.**
+  `google_storage_bucket_iam_member { bucket = "logs" "group:…" = […] }` inside the project `app`
+  and again inside the project `web`, or at the top level, was written once, through the provider
+  of the first. It is refused — in one file `the grant map is declared twice in this file under
+  different projects`, across files `the grant map is declared under different projects` — naming
+  both places. Declare the map in one of them. Keep it where `main.tf` holds it — the block's
+  `provider` names the project, `google.project_<label>`, or `google.google` for the top level —
+  and delete the other: the plan shows no change.
+- **A `google_folder_iam_member` map outside a folder.** It was written with `folder = ""`, which
+  no apply accepts. It is refused: `the member map stands inside no folder`. Write the map inside
+  the `google_folder` it grants on, or name the folder in the map (`folder = "folders/123456789"`).
+- **`customer_organization_id`, `customer_id`, `customer_domain` or `infra_project_name` bound as
+  a number.** `customer_organization_id = 123456789012` was read as no value, so a top-level folder
+  was written under `organizations/` and a project with an empty `org_id`. It is refused: `param
+  `customer_organization_id` is text, got the number 123456789012`. Write the value in quotes.
+- **A `backend` or a provider that is not a block.** `terraform { backend = 5 }` and
+  `providers { google = 5 }` wrote a `providers.tf` without the backend and without the provider.
+  They are refused: `` terraform: `backend` is a block `` and `` provider `google` is a block ``.
+  Write the block.
+
+**Five values are written where they were replaced or left out.** No edit is needed; an estate
+that holds one of them sees it in the plan.
+
+- **A project's `org`** is written as `org_id`. It was read as "the parent is stated" and nothing
+  was written, so the project had no parent in `main.tf`. Where the project's own organization is
+  the one `org` names, the plan shows no change.
+- **A project's `name` or `billing_account` that is not text** — `name = 4711` — is written as it
+  stands. The name was replaced by the project id and the billing account by
+  `billing_account_infra`. Write the value in quotes where text is meant.
+- **A list or a map on a project's attribute** is written as that attribute: `tags = { … }` was
+  written as a block the provider does not have, and a list was left out. A value whose shape the
+  provider's type refuses is reported at the validation level, as on every other resource.
+- **A group's `display_name`, `description` or `initial_group_config` that is not text** is
+  written as it stands; the name was replaced by the label, the description left out and the
+  configuration written `EMPTY`.
+- **An index in a dotted reference** — `folder_id = "google_folder.a.0.name"` — is kept; the
+  segment `0` was dropped and the reference named something else.
+
+Five changes need no edit. An empty `"import-id"` adopts nothing on every resource and every
+entry: a resource of any other type, a project's service and a group's member wrote an `import`
+block with an empty id, which `tofu` refuses, and now write none, as a folder, a project and a
+group do. `terraform.tfvars` holds a param's value as literal text: a `${…}` or `%{…}` in it is
+written `$${…}` or `%%{…}`, where `tofu` refused the file before; in `main.tf` the sequence stays
+the template it is. A template sequence ends at its own `}`: text after `${replace(x, "}", "")}`
+or `${jsonencode({ a = 1 })}` was written unescaped and is now escaped as text. A backspace and a
+form feed in a value are written `\u0008` and `\u000c`; they were written `\b` and `\f`, which
+HCL does not read. A `google_project_iam_member` map outside a project is written as before,
+with the empty `project` the provider reads as its own, and the transpile now warns at the map:
+`declared outside a project and sets no `project` — it goes to the project the provider block
+names`.
+
 ### v0.124.0
 
 **Four forms that transpiled to something other than what was written are refused.** Each

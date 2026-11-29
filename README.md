@@ -2567,7 +2567,7 @@ resources are held to the interface file's attach points (`src/consumer.rs`).
 
 #### 2. Schema Registry (`src/schema.rs`)
 Manages Terraform provider schemas (loaded as JSON).
-- **Typing**: every resource key and block key is checked against the schema at parse time — an unknown key is an error naming the file, the line and the key, not a guess. The keys satz reads itself are the exception, and they are a closed list: `"import-id"`, `lifecycle`, `provider`, `private`, a project's `project_service` and `org`, a group's `member` / `manager` / `owner` / `email`.
+- **Typing**: every resource key and block key is checked against the schema at parse time — an unknown key is an error naming the file, the line and the key, not a guess; an object or a list of objects written on a key the schema declares as a block is checked as that block. The keys satz reads itself are the exception, and they are a closed list: `"import-id"`, `lifecycle`, `provider`, `private`, a project's `project_service` and `org`, a group's `member` / `manager` / `owner` / `email`.
 
 #### 3. Template Generator (`src/template.rs`)
 Writes the scaffold-only estate for a new customer.
