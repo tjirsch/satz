@@ -3456,12 +3456,17 @@ use "vm.satz" named web: the param `web__x`, declared in main.satz (line 4) begi
 add-preset presets/organization-budget.satz: line 9 uses `presets/organization-budget.satz` named team — a preset of the library is used once, by one line without `named`: no preset says `multiple`, the word a pack says to be used several times. Write `use "presets/organization-budget.satz"` on that line, then switch it
 `terraform` is declared twice — one block per estate
 google_org_policy_policy.p is declared twice in this file with different bodies (first at line 7)
+google_folder.shared is declared twice in this file under different parents: under folder "alpha" at line 17 and under folder "beta" here — one address is one resource, so give each its own label
 grant: unknown key `description` in a conditional grant object — the keys are `role`, `condition`, "import-id"
 claim: resources = [...] is required (a claim ships its witnesses)
 claim … deviates: reason = "…" is required (a deviation is a disclosed decision, and the report carries the reason)
 suppress google_org_policy_policy "x" matches nothing — stale suppression (typo or upstream rename)
 suppress … role on google_organization_iam_member "group:x@example.com": the address is in conflict (⊥); suppress the whole member or resolve the conflict first
 <type>.<label>: 2 disagreeing definitions — a.satz:12, b.satz:40   (under `composition conflicts`, at each site)
+<type>.<label>: declared under 2 different parents — under folder "alpha" (a.satz:12), under folder "beta" (b.satz:40); one address is one resource, so give each its own label   (under `composition conflicts`, at each site)
+lists and blocks nested more than 256 deep — a missing `]` or `}`, or a generated file that never closes one?
+write: main.satz:22: google_folder.ops: `parent` is text, got the number 123456789012 — a folder's parent is an id ("folders/…", "organizations/…") or a reference (google_folder.<label>.name)
+write: main.satz:18: google_folder.finance: `"import-id"` is text, got the number 123456789012 — an import id is written in quotes
 `deployment_mode = "boot"`: the mode is "local" (the state in a file) or "cloud" (the state in the gcs bucket), and no backend is written for anything else
 `deployment_mode = "cloud"` without a value for `svc_iac_account`: cloud mode runs every live call and `tofu` as `{svc_iac_account}@{infra_project_name}.iam.gserviceaccount.com`, so the estate binds both — bind it in `params {}`, or keep `deployment_mode = "local"`
 transpile: estate.yaml is written in the pre-Satz YAML dialect, which satz does not read. satz v0.71.0 is the last release that converts it
@@ -3485,8 +3490,15 @@ entries topics: the key `name` is not among the fields [topic, region]
 duty: write it as an attribute, `duty_<id> = "text"`
 ```
 
-The same address declared twice in one file with the SAME body is idempotent;
-across files it is the fold's conflict above.
+The same address declared twice with the SAME body is idempotent, in one file and
+across files, when both declarations stand under the same folder or project. A
+resource that lives where it is written — a folder, a project, whatever is declared
+inside one — takes its parent and its provider from the node around it, so the same
+address under two nodes is two resources: refused at the second declaration in one
+file, and the fold's conflict across files. A type satz places by its kind — a group,
+an organization-level grant — has no such position and folds from anywhere.
+
+Lists and blocks nest 256 levels deep in one file.
 
 ---
 

@@ -63,7 +63,9 @@ pub struct Entity {
     pub provenance: Vec<Span>,
     /// Structural position (enclosing folder labels, outermost first). Meaningful
     /// for `Scope::Node` types — a project must reference its parent folder at
-    /// emission. Intrinsic-scope types ignore it; ⊕ keeps the first occurrence's.
+    /// emission, so for those types it is part of what ⊕ compares: the same address
+    /// under two different nodes is a conflict. Intrinsic-scope types ignore it; ⊕
+    /// keeps the first occurrence's.
     pub node_path: Vec<String>,
     /// How the body is written where that differs from the body (a value of an organization's estate
     /// as a reference). `None` when it is written as it is; ⊕ keeps the first.
@@ -75,8 +77,83 @@ pub struct Entity {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conflict {
     pub addr: Address,
-    /// All disagreeing bodies with their provenance.
-    pub candidates: Vec<(Body, Vec<Span>)>,
+    /// All disagreeing definitions with their provenance.
+    pub candidates: Vec<Candidate>,
+}
+
+/// One definition of a conflicting address: what it says, where it stands, and every
+/// site that wrote exactly that.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub body: Body,
+    /// The enclosing nodes of a `Scope::Node` entity, outermost first; empty for an
+    /// intrinsic-scope type, whose position is provenance only.
+    pub position: Vec<String>,
+    pub provenance: Vec<Span>,
+}
+
+impl Candidate {
+    fn of(e: Entity) -> Self {
+        let position = position(&e).to_vec();
+        Candidate { body: e.body, position, provenance: e.provenance }
+    }
+}
+
+/// The part of an entity's structural position that belongs to its identity: the
+/// enclosing nodes for a type that lives where it is written, nothing otherwise.
+pub fn position(e: &Entity) -> &[String] {
+    if e.scope == Scope::Node {
+        &e.node_path
+    } else {
+        &[]
+    }
+}
+
+/// A structural position as a message names it: `folder "a" / project "p"`, or
+/// `the top level`.
+pub fn position_text(position: &[String]) -> String {
+    if position.is_empty() {
+        return "the top level".to_string();
+    }
+    position
+        .iter()
+        .map(|step| match step.split_once(':') {
+            Some((kind, label)) => format!("{} \"{}\"", kind, label),
+            None => format!("\"{}\"", step),
+        })
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+impl Conflict {
+    /// Whether every candidate has the same body, so the definitions disagree only in
+    /// the node they stand under.
+    pub fn is_positional(&self) -> bool {
+        self.candidates.windows(2).all(|w| w[0].body == w[1].body)
+    }
+
+    /// The conflict in one line, naming every site: disagreeing bodies, or one body
+    /// under several parents.
+    pub fn message(&self) -> String {
+        let site = |s: &Span| format!("{}:{}", s.file, s.line);
+        if self.is_positional() {
+            let places: Vec<String> = self
+                .candidates
+                .iter()
+                .map(|c| format!("under {} ({})", position_text(&c.position), c.provenance.iter().map(site).collect::<Vec<_>>().join(", ")))
+                .collect();
+            format!(
+                "{}.{}: declared under {} different parents — {}; one address is one resource, so give each its own label",
+                self.addr.tf_type,
+                self.addr.label,
+                self.candidates.len(),
+                places.join(", ")
+            )
+        } else {
+            let sites: Vec<String> = self.candidates.iter().flat_map(|c| c.provenance.iter().map(site)).collect();
+            format!("{}.{}: {} disagreeing definitions — {}", self.addr.tf_type, self.addr.label, self.candidates.len(), sites.join(", "))
+        }
+    }
 }
 
 /// The fold's codomain: per address, either a merged entity or an absorbed conflict.
@@ -100,27 +177,26 @@ pub trait TypeTable {
     fn scope(&self, tf_type: &str) -> Scope;
 }
 
+/// Add one definition to a conflict: its sites join the candidate that says the same
+/// thing in the same position, or it becomes a candidate of its own.
+fn absorb(c: &mut Conflict, candidate: Candidate) {
+    match c.candidates.iter_mut().find(|k| k.body == candidate.body && k.position == candidate.position) {
+        Some(known) => known.provenance.extend(candidate.provenance),
+        None => c.candidates.push(candidate),
+    }
+}
+
 /// ⊕ on two slots of the same address.
 fn merge_slot(class: MergeClass, a: Slot, b: Slot) -> Slot {
     match (a, b) {
         // ⊥ absorbs, accumulating provenance from the other side.
         (Slot::Bottom(mut c), Slot::Ok(e)) | (Slot::Ok(e), Slot::Bottom(mut c)) => {
-            if !c.candidates.iter().any(|(body, _)| *body == e.body) {
-                c.candidates.push((e.body, e.provenance));
-            } else if let Some((_, spans)) =
-                c.candidates.iter_mut().find(|(body, _)| *body == e.body)
-            {
-                spans.extend(e.provenance);
-            }
+            absorb(&mut c, Candidate::of(e));
             Slot::Bottom(c)
         }
         (Slot::Bottom(mut c1), Slot::Bottom(c2)) => {
-            for (body, spans) in c2.candidates {
-                if let Some((_, s)) = c1.candidates.iter_mut().find(|(b, _)| *b == body) {
-                    s.extend(spans);
-                } else {
-                    c1.candidates.push((body, spans));
-                }
+            for candidate in c2.candidates {
+                absorb(&mut c1, candidate);
             }
             Slot::Bottom(c1)
         }
@@ -131,10 +207,13 @@ fn merge_slot(class: MergeClass, a: Slot, b: Slot) -> Slot {
                     (Body::Grant(a), Body::Grant(b)) => (a, b),
                     (a, b) => {
                         // Grant-typed address carrying non-grant bodies: conflict.
-                        return Slot::Bottom(Conflict {
+                        let position = if ea.scope == Scope::Node { ea.node_path } else { Vec::new() };
+                        let mut c = Conflict {
                             addr: ea.addr,
-                            candidates: vec![(a, ea.provenance), (b, eb.provenance)],
-                        });
+                            candidates: vec![Candidate { body: a, position: position.clone(), provenance: ea.provenance }],
+                        };
+                        absorb(&mut c, Candidate { body: b, position, provenance: eb.provenance });
+                        return Slot::Bottom(c);
                     }
                 };
                 ga.extend(gb);
@@ -144,19 +223,17 @@ fn merge_slot(class: MergeClass, a: Slot, b: Slot) -> Slot {
                 Slot::Ok(ea)
             }
             MergeClass::Entity => {
-                // Flat lattice: canonical-equal is idempotent, different is ⊥.
-                if ea.body == eb.body {
+                // Flat lattice: canonical-equal in the same position is idempotent,
+                // anything else is ⊥. The position counts because the emitter derives
+                // the parent and the provider from it: one address under two nodes is
+                // two resources, and keeping the first would drop the other.
+                if ea.body == eb.body && position(&ea) == position(&eb) {
                     ea.provenance.extend(eb.provenance);
                     ea.rendering = ea.rendering.take().or(eb.rendering);
                     Slot::Ok(ea)
                 } else {
-                    Slot::Bottom(Conflict {
-                        addr: ea.addr,
-                        candidates: vec![
-                            (ea.body, ea.provenance),
-                            (eb.body, eb.provenance),
-                        ],
-                    })
+                    let addr = ea.addr.clone();
+                    Slot::Bottom(Conflict { addr, candidates: vec![Candidate::of(ea), Candidate::of(eb)] })
                 }
             }
         },
@@ -213,11 +290,11 @@ pub(crate) fn obs_eq(a: &Folded, b: &Folded) -> bool {
     }
     a.slots.iter().all(|(addr, sa)| match (sa, b.slots.get(addr)) {
         (Slot::Ok(ea), Some(Slot::Ok(eb))) => {
-            ea.body == eb.body && sorted(&ea.provenance) == sorted(&eb.provenance)
+            ea.body == eb.body && position(ea) == position(eb) && sorted(&ea.provenance) == sorted(&eb.provenance)
         }
         (Slot::Bottom(ca), Some(Slot::Bottom(cb))) => {
-            let mut xa: Vec<&Body> = ca.candidates.iter().map(|(b, _)| b).collect();
-            let mut xb: Vec<&Body> = cb.candidates.iter().map(|(b, _)| b).collect();
+            let mut xa: Vec<(&Body, &Vec<String>)> = ca.candidates.iter().map(|c| (&c.body, &c.position)).collect();
+            let mut xb: Vec<(&Body, &Vec<String>)> = cb.candidates.iter().map(|c| (&c.body, &c.position)).collect();
             xa.sort_by_key(|b| format!("{:?}", b));
             xb.sort_by_key(|b| format!("{:?}", b));
             xa == xb
@@ -277,7 +354,9 @@ mod laws {
                     Body::Attrs(serde_yaml::Value::Number(((seed % 3) as u64).into()))
                 };
                 let entity = Entity {
-                    node_path: Vec::new(),
+                    // a third of the entities stand under a folder, so the laws are
+                    // tested over positions as well as bodies
+                    node_path: if seed % 4 == 0 { vec!["folder:p".to_string()] } else { Vec::new() },
                     addr: addr.clone(),
                     scope: TestTable.scope(tf_type),
                     body,
@@ -360,6 +439,27 @@ mod laws {
             }
             let shuffled = fold(&t, &frags);
             prop_assert!(obs_eq(&base, &shuffled));
+        }
+
+        /// One address under two nodes is ⊥ whatever the bodies say, and the same
+        /// declaration reached twice in one position folds.
+        #[test]
+        fn position_is_compared(under in 0..3u8, again in 0..3u8) {
+            let t = TestTable;
+            let at = |n: u8, line: u32| {
+                let addr = Address { tf_type: "google_widget".into(), label: "w".into() };
+                let entity = Entity {
+                    node_path: if n == 0 { Vec::new() } else { vec![format!("folder:f{}", n)] },
+                    addr: addr.clone(),
+                    scope: Scope::Node,
+                    body: Body::Attrs(serde_yaml::Value::Number(1u64.into())),
+                    provenance: vec![Span { file: "f.satz".into(), line }],
+                    rendering: None,
+                };
+                Fragment { entities: BTreeMap::from([(addr, entity)]) }
+            };
+            let folded = fold(&t, &[at(under, 1), at(again, 2)]);
+            prop_assert_eq!(folded.conflicts().is_empty(), under == again);
         }
 
         /// ⊥ absorbs: once an address conflicts, further deep-equal contributions
