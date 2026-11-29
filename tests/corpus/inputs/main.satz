@@ -23,7 +23,7 @@ inputs {
   // dev, test or prod
   stage       = "dev"
   // the four-digit cost center the project is billed to
-  cost_centre = "4711"
+  cost_center = "4711"
   // how many days a topic keeps a message
   retention   = 7
 }
@@ -42,7 +42,7 @@ google_project {
     project_id      = "{customer_shortname}-{workload}-{stage}"
     folder_id       = "${{interface.infra_folder}}"
     billing_account = billing_account_infra
-    labels          = { cost_centre = cost_centre stage = stage }
+    labels          = { cost_center = cost_center stage = stage }
     google_pubsub_topic {
       events {
         name                       = "{workload}-events"

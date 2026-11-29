@@ -43,14 +43,19 @@ If you have an idea for a new feature or improvement, please create a new issue 
 5.  CI runs six jobs on every pull request and on every push to `main`, and
     a pull request merges only when all six pass:
     - `privacy` — the privacy gate (`scripts/check-names.sh`, see below) and the
-      wording check (`scripts/check-wording.sh`: one word for one thing,
-      `docs/glossary.md`);
+      wording check (`scripts/check-wording.sh`: one word for one thing, in
+      American spelling, `docs/glossary.md`);
     - `grammar` — `scripts/check-grammar.sh`: every Satz file parses with the
       pinned tree-sitter grammar;
     - `checks` — `cargo clippy --workspace --all-targets --locked -- -D warnings`,
       where a warning is a failure, `cargo test --workspace --locked`, and
       `scripts/update-third-party-licenses.sh --check`: `THIRD-PARTY-LICENSES.md`
-      is what `Cargo.lock` generates;
+      is what `Cargo.lock` generates. Three of the tests read text nothing runs:
+      every code fence marked `satz` in `docs/language.md` parses
+      (`src/language_examples.rs`), the index `docs/adr/README.md` carries every
+      decision record with the status the record states (`src/adr_index.rs`), and
+      every satz command line a pack embeds is one the binary's argument parser
+      takes (`src/pack_commands.rs`);
     - `windows-checks` — the same clippy and tests on Windows;
     - `release-workflow` — `dist generate --check`: `.github/workflows/release.yml`
       is what `dist-workspace.toml` generates;

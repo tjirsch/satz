@@ -544,7 +544,7 @@ pub(crate) fn discovered_to_satz(
     }
     condense_document(&mut top, Some(&org), &vocab.substitutions(), registry);
     let header = vec![
-        "Discovered estate — review before use: the hierarchy is as found, folders are labelled".to_string(),
+        "Discovered estate — review before use: the hierarchy is as found, folders are labeled".to_string(),
         "by display name, every resource carries its \"import-id\", what the platform owns was".to_string(),
         "skipped and listed, and the params are bound from what the platform states — a value".to_string(),
         "marked `// inferred:` names the rule that chose it. `satz transpile`, then `tofu plan`".to_string(),
@@ -1499,7 +1499,7 @@ google_organization_iam_member:
     fn a_counted_grant_emits_its_own_address() {
         // one principal, one role, two folders: the map form alone writes one
         // address (its label hashes member + role) and the emitter refuses;
-        // with the counter the second edge is a labelled resource of its own
+        // with the counter the second edge is a labeled resource of its own
         let yaml = r#"
 folder:
   a:
@@ -1534,7 +1534,7 @@ folder:
         let addrs = out.manifest.addresses();
         assert_eq!(addrs.iter().filter(|a| a.starts_with("google_folder_iam_member.")).count(), 2, "{:?}", addrs);
         assert!(addrs.contains("google_folder_iam_member.folderAdmin_x_2"), "{:?}", addrs);
-        assert!(out.main_tf.contains("google_folder.b.name"), "the labelled grant inherits its folder from the node:\n{}", out.main_tf);
+        assert!(out.main_tf.contains("google_folder.b.name"), "the labeled grant inherits its folder from the node:\n{}", out.main_tf);
         for id in ["folders/1 roles/resourcemanager.folderAdmin user:x@example.com", "folders/2 roles/resourcemanager.folderAdmin user:x@example.com"] {
             assert!(out.imports_tf.contains(&format!("id = \"{}\"", id)), "missing import {}:\n{}", id, out.imports_tf);
         }

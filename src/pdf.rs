@@ -42,7 +42,7 @@ const PREAMBLE: &str = r#"#set page(paper: "a4", margin: (x: 1.8cm, y: 2cm), num
 
 /// The faces satz carries: the two families the preamble names, each in the four
 /// styles markup can ask for. A heading, a strong span and a table header are bold,
-/// an emphasised span is italic, and both at once is bold italic; a code span takes
+/// an emphasized span is italic, and both at once is bold italic; a code span takes
 /// the weight and slant of whatever it sits in, so `` `code` `` inside a heading is
 /// bold monospace. A style whose face is absent is typeset in the nearest one that
 /// is present, with no warning — so the square is complete rather than trimmed to
@@ -379,7 +379,7 @@ pub(crate) fn markup(markdown: &str) -> String {
                 measure(&mut plain, in_cell, &t);
             }
             Event::Code(t) => {
-                // a raw span: backticks, with any backtick inside neutralised
+                // a raw span: backticks, with any backtick inside neutralized
                 push(&mut out, &mut cell, in_cell, &format!("`{}`", t.replace('`', "'")));
                 measure(&mut plain, in_cell, &t);
             }
@@ -604,7 +604,7 @@ mod tests {
     /// A decisions sheet is one table of five columns and dozens of rows. It is
     /// landscape from the first page to the last, and the column titles stand over
     /// the columns on every one of them — a table that breaks across pages and leaves
-    /// its header on page one is a page of unlabelled cells.
+    /// its header on page one is a page of unlabeled cells.
     #[test]
     fn a_long_wide_table_is_landscape_throughout_and_repeats_its_header_in_bold() {
         let mut md = String::from(

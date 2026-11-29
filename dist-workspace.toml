@@ -41,7 +41,7 @@ include = [
 actions = "write"
 
 # The runner each target is built on. dist's default for aarch64-apple-darwin is
-# `macos-14`, an image GitHub no longer offers: a job that asks for it is cancelled the
+# `macos-14`, an image GitHub no longer offers: a job that asks for it is canceled the
 # moment it starts, and the release publishes nothing.
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"

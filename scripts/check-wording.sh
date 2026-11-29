@@ -8,7 +8,7 @@
 #   scripts/check-wording.sh --staged   # staged files (pre-commit hook)
 #   scripts/check-wording.sh FILE...    # specific files
 #
-# Read: Markdown, Satz, Rust, shell, Python and TOML sources. Of a Rust source only the
+# Read: Markdown, Satz, Rust, shell, Python and TOML sources, and `NOTICE`. Of a Rust source only the
 # comments and the string literals of more than one word are read: an identifier or a
 # one-word literal is a name in the format, and those keep their words. Not read: the
 # decision records before 0093 and the changelogs, which keep the words of their day; the
@@ -32,7 +32,7 @@ case "${1:-}" in
   "") files=$(git ls-files) ;;
   *) files=$(printf '%s\n' "$@") ;;
 esac
-files=$(printf '%s\n' "$files" | grep -E '\.(md|satz|rs|sh|py|toml)$' \
+files=$(printf '%s\n' "$files" | grep -E '\.(md|satz|rs|sh|py|toml)$|^NOTICE$' \
   | grep -Ev '^(docs/adr/00[0-8][0-9]-|docs/adr/009[0-2]-|vendor/|target/|.*CHANGELOG\.md$|docs/glossary\.md$|docs/adr/0095-|scripts/check-wording\.(sh|txt)$|presets/docs/|skills/estate-documentation/|skills/security-review/scripts/build_audit\.py$|THIRD-PARTY)' || true)
 [ -n "$files" ] || { echo "check-wording: OK (0 files)"; exit 0; }
 

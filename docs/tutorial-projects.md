@@ -155,7 +155,7 @@ inputs {
   // the stage: dev, test or prod
   stage       = "dev"
   // the four-digit cost center the project is billed to
-  cost_centre = "4711"
+  cost_center = "4711"
 }
 ```
 
@@ -198,7 +198,7 @@ google_project {
     project_id      = "${{interface.customer_shortname}}-{application}-{stage}"
     folder_id       = "${{interface.shop.delegated_folder}}"
     billing_account = billing_account
-    labels          = { cost_centre = cost_centre }
+    labels          = { cost_center = cost_center }
     project_service = ["cloudresourcemanager.googleapis.com"]
     google_project_iam_member {
       owner {
@@ -241,7 +241,7 @@ estate shop_dev
 params {
   application = "shop"
   stage       = "dev"
-  cost_centre = "4711"
+  cost_center = "4711"
 }
 
 use "simple-project.satz"
@@ -264,10 +264,10 @@ transpiles with them.
 | file | what |
 |---|---|
 | `interface.tf` | the organization's values, in two locals: `interface_static` with the ones satz knows, which the providers read, and `interface`, which merges the looked-up ones in under the folder's name — `shop__delegated_folder = data.google_active_folder.shop.name` — followed by the `data` blocks themselves, each with the permission it needs in a comment above it |
-| `main.tf` | the project: `project_id = "${local.interface.customer_shortname}-${var.application}-${var.stage}"`, `folder_id = local.interface.shop__delegated_folder`, `"cost_centre" = var.cost_centre`, the three grants. No value of the organization stands in it |
+| `main.tf` | the project: `project_id = "${local.interface.customer_shortname}-${var.application}-${var.stage}"`, `folder_id = local.interface.shop__delegated_folder`, `"cost_center" = var.cost_center`, the three grants. No value of the organization stands in it |
 | `providers.tf` | the `google` provider on the delegation's infrastructure project, its region from `local.interface_static.default_region`, and one alias per project the estate declares |
-| `variables.tf` | one variable per input and per param of the template, in alphabetical order: `"application"`, `"cost_centre"` and `"stage"` are the inputs, each described by the comment above its input; the others, five of them, are the template's params — the billing account, the deployment mode, the infrastructure project and bucket, and the estate account's name — and no resource reads those |
-| `terraform.tfvars` | the same names in the same order with their values: `application = "shop"`, `cost_centre = "4711"`, `stage = "dev"` are the bound inputs |
+| `variables.tf` | one variable per input and per param of the template, in alphabetical order: `"application"`, `"cost_center"` and `"stage"` are the inputs, each described by the comment above its input; the others, five of them, are the template's params — the billing account, the deployment mode, the infrastructure project and bucket, and the estate account's name — and no resource reads those |
+| `terraform.tfvars` | the same names in the same order with their values: `application = "shop"`, `cost_center = "4711"`, `stage = "dev"` are the bound inputs |
 
 The backend and the impersonation follow the `params { }` of the file that is
 transpiled. `shop_dev.satz` binds the three inputs alone, so its `providers.tf` holds no
@@ -332,7 +332,7 @@ The team keeps them beside its other OpenTofu files and works with `tofu`:
 cd hcl
 tofu init
 tofu plan                                   # shop-dev, as terraform.tfvars binds it
-tofu plan -var stage=test -var cost_centre=0815
+tofu plan -var stage=test -var cost_center=0815
 ```
 
 | file | the team |

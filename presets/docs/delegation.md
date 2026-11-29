@@ -37,7 +37,7 @@ among its parent's folders, and that listing needs `resourcemanager.folders.list
 parent.
 
 THE ESTATE ACCOUNT USER GROUP. The group of the entry's `estate_account_user_group`
-address is created, empty, in the customer's directory, labelled `deploy_<name>_users`.
+address is created, empty, in the customer's directory, labeled `deploy_<name>_users`.
 Who is a member is decided in the directory: someone with directory rights adds the
 workload team's people to it. Creating a group needs the Groups Admin role in the Google
 admin console for the organization's estate account (`satz update-prerequisites` names

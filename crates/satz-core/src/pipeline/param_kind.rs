@@ -429,7 +429,7 @@ fn evidence(r: &Read, types: &dyn TypeResolver) -> Option<Evidence> {
 /// Where a path stands, read step by step against the schema.
 enum State {
     Top,
-    /// inside a resource type map: its entries are labelled bodies
+    /// inside a resource type map: its entries are labeled bodies
     Type(String),
     /// inside a resource body, at a block path
     Body { tf_type: String, path: Vec<String>, constraint: Option<String> },

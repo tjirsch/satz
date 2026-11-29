@@ -191,7 +191,7 @@ done
 grep -q 'location = "europe-west3"' "$sc" || fail "estate param did not override the pack default"
 grep -q 'groups/01abcdef2ghijk3' tmp/showcase-hcl/imports.tf || fail "import-id did not reach imports.tf"
 grep -q 'num_newer_versions' "$sc" || fail "list-of-objects lifecycle rules missing"
-# `each`: one topic per entry of event_topics, labelled by name, the fields read
+# `each`: one topic per entry of event_topics, labeled by name, the fields read
 for t in orders billing; do
   grep -q "resource \"google_pubsub_topic\" \"$t\"" "$sc" || fail "each did not write the topic $t:\n$(grep -A4 google_pubsub_topic "$sc")"
 done
@@ -401,9 +401,9 @@ grep -q 'folder_id = local.interface.shop__delegated_folder' "$ex/simple-project
 # the template: inputs as variables in the HCL team's form, bound values in the Satz team's,
 # one main.tf for both
 pt="$ex/simple-project"; sd="$ex/shop-dev"
-grep -q 'variable "cost_centre" {' "$pt/hcl/variables.tf" && grep -q 'description = "the four-digit cost center the project is billed to"' "$pt/hcl/variables.tf" || fail "the template does not declare its inputs:\n$(cat "$pt/hcl/variables.tf")"
+grep -q 'variable "cost_center" {' "$pt/hcl/variables.tf" && grep -q 'description = "the four-digit cost center the project is billed to"' "$pt/hcl/variables.tf" || fail "the template does not declare its inputs:\n$(cat "$pt/hcl/variables.tf")"
 grep -q 'project_id = "${local.interface.customer_shortname}-${var.application}-${var.stage}"' "$pt/hcl/main.tf" || fail "the template's project id does not read the inputs and the organization:\n$(cat "$pt/hcl/main.tf")"
-grep -q '"cost_centre" = var.cost_centre' "$pt/hcl/main.tf" || fail "the template's label does not read the input bare:\n$(cat "$pt/hcl/main.tf")"
+grep -q '"cost_center" = var.cost_center' "$pt/hcl/main.tf" || fail "the template's label does not read the input bare:\n$(cat "$pt/hcl/main.tf")"
 grep -q 'project = "${local.interface_static.customer_shortname}-${var.application}-${var.stage}"' "$pt/hcl/providers.tf" || fail "the template's provider alias does not read the inputs:\n$(cat "$pt/hcl/providers.tf")"
 # the organization's values stand in interface.tf alone; a provider reads the static local
 grep -q 'region = local.interface_static.default_region' "$pt/hcl/providers.tf" || fail "the providers block does not read the interface's region:\n$(cat "$pt/hcl/providers.tf")"
@@ -413,7 +413,7 @@ grep -q ' = "acme' "$pt/hcl/main.tf" && fail "main.tf carries the organization's
 for r in owner editor viewer; do
   grep -q "member = \"group:\${local.interface.customer_shortname}-\${var.application}-\${var.stage}-$r@\${local.interface.customer_domain}\"" "$pt/hcl/main.tf" || fail "the $r group is not granted over the local and the inputs:\n$(cat "$pt/hcl/main.tf")"
 done
-grep -q '^cost_centre = "4711"' "$pt/hcl/terraform.tfvars" && grep -q '^cost_centre = "4711"' "$sd/hcl/terraform.tfvars" || fail "the example value is not in both tfvars"
+grep -q '^cost_center = "4711"' "$pt/hcl/terraform.tfvars" && grep -q '^cost_center = "4711"' "$sd/hcl/terraform.tfvars" || fail "the example value is not in both tfvars"
 cmp -s <(sed 1d "$pt/hcl/main.tf") <(sed 1d "$sd/hcl/main.tf") || fail "the thin estate's main.tf differs from the template's:\n$(diff "$pt/hcl/main.tf" "$sd/hcl/main.tf")"
 "$satz" --config "$pt" transpile simple-project.satz --input stage=test --print-variables --check > tmp/template-input.txt 2>&1 || fail "--input refused the template's input:\n$(cat tmp/template-input.txt)"
 grep -q '^stage = "test"' tmp/template-input.txt || fail "--input did not bind the template's input:\n$(cat tmp/template-input.txt)"
@@ -1440,7 +1440,7 @@ step "require cis-gcp-4.0 (goal view, offline): text, and json where the file ca
 # leaves controls unmet, so the step asserts on the verdict, not the exit code.
 "$satz" --config . require cis-gcp-4.0 smoke.satz --format text --out tmp/require.txt 2>/dev/null || true
 grep -q 'satisfied' tmp/require.txt || fail "require printed no verdict line:\n$(cat tmp/require.txt)"
-# The artefact is the file `--out` names, and stdout stays EMPTY so
+# The artifact is the file `--out` names, and stdout stays EMPTY so
 # `--out /dev/stdout | jq` is a clean pipe; the wrote line and the banner are stderr.
 "$satz" --config . require cis-gcp-4.0 smoke.satz --format json --out tmp/require.json > tmp/require-stdout.txt 2>tmp/require-stderr.txt || true
 [ -s tmp/require-stdout.txt ] && fail "require printed to stdout: $(cat tmp/require-stdout.txt)"
@@ -1504,7 +1504,7 @@ use "presets/cis/api-key-services.satz" when cis_api_key_services
 SATZ
 "$satz" --config . transpile tmp/ext.satz --output "$PWD/tmp/ext-hcl" > tmp/ext.txt 2>&1 || fail "the extensions do not transpile:\n$(cat tmp/ext.txt)"
 grep -q 'name = "organizations/123456789012/policies/compute.requireShieldedVm"' tmp/ext-hcl/main.tf || fail "the plain boolean constraint is missing"
-grep -q 'parameters = "{\\"allowedServices\\":\[\\"storage.googleapis.com\\"\]}"' tmp/ext-hcl/main.tf || fail "the parameterised constraint did not JSON-encode its parameters:\n$(grep -A3 disableServiceAccountApiKey tmp/ext-hcl/main.tf)"
+grep -q 'parameters = "{\\"allowedServices\\":\[\\"storage.googleapis.com\\"\]}"' tmp/ext-hcl/main.tf || fail "the parameterized constraint did not JSON-encode its parameters:\n$(grep -A3 disableServiceAccountApiKey tmp/ext-hcl/main.tf)"
 grep -q 'denied_values' tmp/ext-hcl/main.tf || fail "the CMEK list constraint lost its values"
 "$satz" --config . require cis-gcp-4.0 tmp/ext.satz --format text --out tmp/ext-require.txt 2>/dev/null || true
 grep -q '0 broken claim' tmp/ext-require.txt || fail "an extension claims a witness it does not write:\n$(grep -i broken tmp/ext-require.txt)"
@@ -2383,7 +2383,7 @@ grep -q 'default_kms_key_name\|"google_storage_bucket" "extra"' tmp/ext/hcl/main
 ext_estate true > tmp/ext/satz/e.satz
 "$satz" --config tmp/ext/config.toml transpile e.satz > tmp/ext/on.txt 2>&1 || fail "the estate does not transpile with the param on:\n$(cat tmp/ext/on.txt)"
 [ "$(grep -c 'default_kms_key_name' tmp/ext/hcl/main.tf)" = 2 ] || fail "a condition on a true param did not write its block for both entries"
-grep -q '"google_storage_bucket" "extra"' tmp/ext/hcl/main.tf || fail "a condition on a true param did not write the labelled resource"
+grep -q '"google_storage_bucket" "extra"' tmp/ext/hcl/main.tf || fail "a condition on a true param did not write the labeled resource"
 grep -q 'force_destroy' tmp/ext/hcl/main.tf && fail "when not on a true param wrote the attribute"
 ext_refused() { # $1 what to replace, $2 with what, $3 what the refusal says
   ext_estate true | python3 -c 'import sys; s=sys.stdin.read(); a,b=sys.argv[1],sys.argv[2]; assert a in s, a; sys.stdout.write(s.replace(a,b,1))' "$1" "$2" > tmp/ext/satz/x.satz
@@ -3667,6 +3667,91 @@ assert "publish-pack writes only a folder source" in refused(12), refused(12)
 # the estate uses no pack: the one the folder holds is not published from it
 assert "does not clear review-pack's bar" in refused(13) and "does that estate `use` it" in refused(13), refused(13)
 assert [(s["name"], s["builtin"], s["dir"]) for s in ok(11)["sources"]] == [("satz", True, None), ("up", False, "up")], ok(11)
+PYEOF
+
+step "satz mcp: the entry tools change a list, satz_prowler returns the invocation, satz_review_preset judges a pack, satz_restrict lowers the level"
+# The estate is a copy, as in the add-entry step: the entry tools write the file they are
+# given. Every call here is offline — satz_prowler returns the command and runs nothing,
+# satz_review_preset reads a file. satz_check_presets downloads the library to compare
+# and has no call in this matrix.
+cp yaml/showcase.satz tmp/mcp-entries.satz
+python3 - "$PWD/tmp/mcp-entries.satz" > tmp/mcp-entries-in.jsonl <<'PYEOF' || fail "could not build the entry-tool requests"
+import json, sys
+estate = sys.argv[1]
+def call(i, name, **arguments):
+    return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+lines = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "1"}}},
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    call(2, "satz_open", config=".", estate="smoke.satz"),
+    call(3, "satz_add_entry", estate=estate, list="reports.bucket_archives", fields={"name": "old"}),
+    call(4, "satz_add_entry", estate=estate, list="reports.bucket_archives", fields={"name": "cold"}),
+    call(5, "satz_set_entry", estate=estate, list="reports.bucket_archives", fields={"name": "cold"}, rename="frozen"),
+    call(6, "satz_remove_entry", estate=estate, list="reports.bucket_archives", key="old"),
+    call(7, "satz_add_entry", estate=estate, list="scratch.bucket_archives", fields={"name": "Old"}),
+    call(8, "satz_remove_entry", estate=estate, list="reports.bucket_archives", key="ghost"),
+    call(9, "satz_prowler"),
+    call(10, "satz_review_preset", pack="tmp/packs/bad.satz"),
+    call(11, "satz_restrict", allow="read"),
+    call(12, "satz_add_entry", estate=estate, list="reports.bucket_archives", fields={"name": "late"}),
+    call(13, "satz_restrict", allow="read,write"),
+    call(14, "satz_prowler"),
+]
+print("\n".join(json.dumps(l) for l in lines))
+PYEOF
+python3 tmp/mcp-drive.py "$satz" mcp --root . --allow read,write --self-gated < tmp/mcp-entries-in.jsonl > tmp/mcp-entries.jsonl 2>/dev/null || true
+# a server started without --self-gated keeps its level
+{
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"satz_restrict","arguments":{"allow":"read"}}}'
+} > tmp/mcp-fixed-in.jsonl
+python3 tmp/mcp-drive.py "$satz" mcp --root . --allow read,write < tmp/mcp-fixed-in.jsonl > tmp/mcp-fixed.jsonl 2>/dev/null || true
+python3 - <<'PYEOF' || fail "the entry tools, satz_prowler, satz_review_preset or satz_restrict did not behave:\n$(cat tmp/mcp-entries.jsonl)"
+import json
+def read(path):
+    return {d["id"]: d for d in (json.loads(l) for l in open(path) if l.strip()) if "id" in d}
+m = read("tmp/mcp-entries.jsonl")
+def ok(i):
+    r = m[i]["result"]
+    assert not r.get("isError"), (i, r)
+    return r.get("structuredContent")
+def refused(i):
+    r = m[i]["result"]
+    assert r.get("isError"), (i, r)
+    return r["content"][0]["text"]
+estate = open("tmp/mcp-entries.satz").read()
+added = ok(3)
+assert (added["list"], added["key"], added["entries"]) == ("reports.bucket_archives", "old", 1), added
+assert ok(4)["entries"] == 2, ok(4)
+changed = ok(5)
+assert (changed["key"], changed["previous_key"]) == ("frozen", "cold"), changed
+removed = ok(6)
+assert (removed["key"], removed["entries"]) == ("old", 1), removed
+# the file holds what the three calls left: one entry, under its new key
+assert 'reports.bucket_archives = [{ name = "frozen" }]' in " ".join(estate.split()), estate
+assert '"old"' not in estate and '"cold"' not in estate, estate
+# a refused entry names the list as the estate binds it, and leaves the file as it was
+assert "entries scratch.bucket_archives: entry `Old`" in refused(7), refused(7)
+assert "holds no entry `ghost`" in refused(8), refused(8)
+assert "scratch.bucket_archives" not in estate, estate
+# satz_prowler: the estate's organization and where the export goes, as data
+plan = ok(9)
+assert plan["organization_id"] and plan["output_directory"], plan
+assert isinstance(plan["projects"], list) and isinstance(plan["compliance"], list), plan
+# satz_review_preset: the messages of the review-preset step, as data
+review = ok(10)
+assert review["pack"].endswith("bad.satz") and review["folded_into"] == "synthetic", review
+errors = [f for f in review["findings"] if f["severity"] == "error"]
+assert len(errors) >= 4 and {f["kind"] for f in review["findings"]} == {"pack"}, review["findings"]
+# satz_restrict: the level shrinks, a write is refused from then on, and it is never raised back
+assert "level is now 'read'" in m[11]["result"]["content"][0]["text"], m[11]
+assert not m[11]["result"].get("isError"), m[11]
+assert "needs 'write'" in refused(12), refused(12)
+assert "restrict only ever shrinks" in refused(13), refused(13)
+assert ok(14)["organization_id"] == plan["organization_id"], "a read tool is refused after satz_restrict"
+fixed = read("tmp/mcp-fixed.jsonl")[2]["result"]
+assert fixed.get("isError") and "--self-gated" in fixed["content"][0]["text"], fixed
 PYEOF
 
 step "fleet-v1: clean, body delta, moved address set, and an estate nobody checked"

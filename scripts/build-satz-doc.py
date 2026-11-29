@@ -270,7 +270,7 @@ def heading_ids(body: str) -> str:
 
 # What GitHub turns on for a .md file: its extensions (tables, autolinks,
 # strikethrough, task lists, the tag filter), footnotes, and raw HTML, which the
-# pack pages use (`<br>` in a table cell). GitHub sanitises raw HTML; the site
+# pack pages use (`<br>` in a table cell). GitHub sanitizes raw HTML; the site
 # renders this repository's own text, and trusts it.
 GFM_OPTIONS = Options.CMARK_OPT_UNSAFE | Options.CMARK_OPT_FOOTNOTES
 

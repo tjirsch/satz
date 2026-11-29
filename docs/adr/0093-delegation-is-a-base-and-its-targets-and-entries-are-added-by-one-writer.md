@@ -110,7 +110,7 @@ Delegated access was two presets. `folder-workload` already had two lists — th
 workloads (an account each) and the folders an account works in. `project-workload`
 mixed both into one entry (a project with its own account inside it) and had a second
 list for a project worked by a workload's account. So "an identity" and "what it
-works in" were modelled three ways, and a new kind of delegated resource had no pattern
+works in" were modeled three ways, and a new kind of delegated resource had no pattern
 to follow.
 
 Adding an entry to one of those lists was editing the estate file. `satz_interview`

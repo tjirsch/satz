@@ -830,7 +830,7 @@ fn resolve_obj(entries: &[Entry], env: &Env, file: &str) -> Result<serde_yaml::M
                 return perr(file, *line, "use inside a resource body is not supported")
             }
             Entry::Each { list, key, line, .. } => {
-                return perr(file, *line, format!("`each {} by {} {{ … }}` inside a resource body — it writes labelled bodies, so it stands directly inside a resource type map", list, key))
+                return perr(file, *line, format!("`each {} by {} {{ … }}` inside a resource body — it writes labeled bodies, so it stands directly inside a resource type map", list, key))
             }
             Entry::When { cond, line, .. } => return perr(file, *line, when_in_a_value(cond)),
         }
@@ -1167,7 +1167,7 @@ fn pack_notices(file: &satz::File, file_name: &str, named: Option<&str>) -> Pack
 /// The pack NAME is not a sufficient key: a fork (`X.local.satz`) declares the
 /// same `pack` name as its pristine twin but may claim different witnesses, so
 /// looking claims up by name after the fact can attribute the pristine pack's
-/// claims to an estate running the fork. Travelling with the used file removes
+/// claims to an estate running the fork. Traveling with the used file removes
 /// that whole class of mistake.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackClaims {
@@ -1399,7 +1399,7 @@ pub fn resolve_interface_references(folded: &mut Folded, files: &[UsedInterfaceF
     if !errors.is_empty() {
         return Err(errors);
     }
-    // a slot is keyed by its address: the relabelled ones move to their new key
+    // a slot is keyed by its address: the relabeled ones move to their new key
     let moved: Vec<Address> = folded
         .slots
         .iter()
@@ -3761,7 +3761,7 @@ pub fn type_facts(tf_type: &str) -> (crate::MergeClass, crate::Scope) {
 /// in, or PINNED — the type's one required attribute that is neither `role`
 /// nor `member` names its scope in the map (`bucket = …`,
 /// `service_account_id = …`). `Labelled` is a grant type whose scope the
-/// schema does not single out; it is written as a labelled resource. The one
+/// schema does not single out; it is written as a labeled resource. The one
 /// rule every importer and the delta consult, so none of them keeps its own
 /// allow-list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4387,7 +4387,7 @@ impl Walk<'_> {
 
     /// An entry against the position it stands in (`position`): the one check every
     /// walker makes before it reads an entry as what its position takes.
-    /// `body` with every `each <list> by <field> { … }` replaced by one labelled entry per
+    /// `body` with every `each <list> by <field> { … }` replaced by one labeled entry per
     /// entry of the list param — `<label> { … }`, the label the entry's `<field>`, the body
     /// with `{each.x}` and `each.x` read from the entry. The list is the param as the walk
     /// sees it, contributions merged (ADR 0051), so an entry a pack contributes expands too.
@@ -5125,7 +5125,7 @@ impl Walk<'_> {
     /// synthetic entity (idempotent, conflicting pins = ⊥) with a fallback to
     /// `billing_account_infra`, not per-map like every other scope.
     /// Whether a body under a grant map is a grant map itself: any key in it is a member
-    /// (`<type>:<value>`). A labelled grant resource carries `role` and `member` instead.
+    /// (`<type>:<value>`). A labeled grant resource carries `role` and `member` instead.
     fn holds_members(&self, body: &[Entry], file_name: &str) -> Result<bool, PipelineError> {
         for e in body {
             let Entry::Attr { key, line, .. } = e else { continue };
@@ -6286,7 +6286,7 @@ mod estate_channel_tests {
                 ("serviceAccount:svc-b@x.iam.gserviceaccount.com".to_string(), vec!["serviceAccount:svc-b@x.iam.gserviceaccount.com roles/browser".to_string()]),
             ]
         );
-        // a body of `role` and `member` is a labelled grant resource, as before
+        // a body of `role` and `member` is a labeled grant resource, as before
         let src = "estate t\nparams {\n  teams = [{ name = \"a\" }]\n}\ngoogle_organization_iam_member {\n  each teams by name {\n    org_id = \"123456789012\"\n    role   = \"roles/browser\"\n    member = \"serviceAccount:svc-{each.name}@x.iam.gserviceaccount.com\"\n  }\n}\n";
         let fe = compile_estate("t.satz", src, &Table, &|p| Err(format!("no load: {}", p))).unwrap();
         let folded = fold_fragments(&Table, &fe.fragments);
@@ -7377,7 +7377,7 @@ google_storage_bucket {
 }
 "#;
 
-    /// One labelled body per entry, the label the entry's field, `{each.x}` as text and a
+    /// One labeled body per entry, the label the entry's field, `{each.x}` as text and a
     /// bare `each.x` as the value — beside the map's own labels.
     #[test]
     fn each_writes_one_labelled_body_per_entry() {

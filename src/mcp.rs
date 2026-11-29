@@ -708,7 +708,7 @@ pub(crate) struct FmtResult {
 pub(crate) struct ReviewPackArgs {
     /// The pack file to review, inside the server's root
     pub pack: String,
-    /// Judge it inside this estate instead of a synthesised one, e.g. `C0example.satz`
+    /// Judge it inside this estate instead of a synthesized one, e.g. `C0example.satz`
     /// — read the way every other estate argument is, inside `yaml_dir` when relative
     #[serde(default)]
     pub against: Option<String>,
@@ -2063,7 +2063,7 @@ impl SatzMcp {
                        (presets define groups, humans grant membership), it runs no legacy org-policy constraint \
                        beside its managed replacement, every resource type it writes has a row in satz's \
                        prerequisite table, and it transpiles. A pack is a fragment, so it is folded into an estate to \
-                       see what it writes — a synthesised one unless `against` names a real estate. Returns the same \
+                       see what it writes — a synthesized one unless `against` names a real estate. Returns the same \
                        messages the transpile and the language server produce, each anchored to file and line. \
                        Offline, reads only.",
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)

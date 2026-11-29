@@ -3231,7 +3231,7 @@ resource "google_project_iam_member" "viewers" {
         assert_eq!(imported.satz.matches("roles/viewer").count(), 2, "{}", imported.satz);
     }
 
-    /// A labelled type takes the entry into its label, so a reader can tell the
+    /// A labeled type takes the entry into its label, so a reader can tell the
     /// copies apart — and the resource is referenceable.
     #[test]
     fn an_expanded_label_names_the_entry() {

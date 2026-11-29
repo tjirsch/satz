@@ -41,7 +41,7 @@ params {
     "storage.googleapis.com",
   ]
   // A list of objects the `each` over `google_pubsub_topic` below writes one topic for,
-  // labelled by `name`. `billing` leaves `retention` out and takes the list's
+  // labeled by `name`. `billing` leaves `retention` out and takes the list's
   // default; only `orders` carries a `subscription`, so only it gets one.
   event_topics = [
     { name = "orders" retention = "86400s" subscription = "orders-audit" },
@@ -210,7 +210,7 @@ google_folder {
             ]
           }
         }
-        // A bucket-scoped grant, as a labelled resource: one member, one role,
+        // A bucket-scoped grant, as a labeled resource: one member, one role,
         // its scope written as an attribute like any other.
         google_storage_bucket_iam_member {
           auditors_read {
@@ -266,7 +266,7 @@ entries event_topics {
   description = "A Pub/Sub topic in the infrastructure project"
 }
 
-// --- `each`: one labelled body per entry of a list param, labelled by the entry's
+// --- `each`: one labeled body per entry of a list param, labeled by the entry's
 //     `name`; `{each.x}` in a string and a bare `each.x` read the entry. The HCL is what
 //     a hand-written `orders { … }` and `billing { … }` give.
 google_pubsub_topic {

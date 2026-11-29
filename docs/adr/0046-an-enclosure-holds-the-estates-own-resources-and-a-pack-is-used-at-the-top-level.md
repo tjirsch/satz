@@ -1,6 +1,6 @@
 # 0046 — an enclosure holds the estate's own resources, and a pack is used at the top level
 
-- **Status:** accepted
+- **Status:** accepted; ADR 0038 applied to where a `use` may stand
 - **Date:** 2026-09-21
 - **Shipped in:** the release that follows (a MINOR under ADR 0010)
 

@@ -8,7 +8,7 @@ estate shop_dev
 params {
   application = "shop"
   stage       = "dev"
-  cost_centre = "4711"
+  cost_center = "4711"
 }
 
 use "simple-project.satz"

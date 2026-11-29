@@ -4004,7 +4004,7 @@ pub(crate) fn fix_plan(rows: &[TriageRow], presets_dir: &str) -> String {
         out.push_str("\nD · nothing unmanaged.\n");
     } else {
         out.push_str(&format!(
-            "\nD · bring under management ({} resource(s)) — `satz import <source> --into <estate>`,\n    then declare or generalise what it writes:\n\n",
+            "\nD · bring under management ({} resource(s)) — `satz import <source> --into <estate>`,\n    then declare or generalize what it writes:\n\n",
             unmanaged.len()
         ));
         for r in &unmanaged {
@@ -4102,7 +4102,7 @@ pub(crate) fn triage(
                     reasons.iter().map(|(_, r)| r.as_str()).collect::<Vec<_>>().join("; "),
                     if open_duties.is_empty() { String::new() } else { format!("; open duties: {}", open_duties.join(", ")) }
                 ),
-                (Bucket::D, _) => "bring under management: declare it (or `satz import` it) in the estate, or generalise it into a pack".to_string(),
+                (Bucket::D, _) => "bring under management: declare it (or `satz import` it) in the estate, or generalize it into a pack".to_string(),
                 (Bucket::E, _) => "manual: follow the control's audit procedure; record an attestation when done".to_string(),
                 _ => String::new(),
             };

@@ -438,8 +438,8 @@ is the customer's hierarchy, not the library's.
 `gcp-security-admins` already holds `roles/orgpolicy.policyAdmin` organization-wide, so that group
 can lift any policy today by editing it; giving it the tag as well buys only an audit
 trail. The point of the tag is that "may grant a narrow exemption" need not imply "may
-rewrite any policy", and an organization-wide exemption-approver group would re-centralise exactly
-what the tag decentralises. Grant the node half to whoever owns the project or folder.
+rewrite any policy", and an organization-wide exemption-approver group would re-centralize exactly
+what the tag decentralizes. Grant the node half to whoever owns the project or folder.
 
 #### What a binding reaches
 

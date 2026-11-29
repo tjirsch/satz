@@ -291,7 +291,7 @@ question oneof interface_notice {
 // One entry per pack. `when` is the gate its line carries; `phase` opens a group
 // of lines and says what has to be finished before they can go in; `block` names
 // the resource type map the line is written inside, for a pack that is a bare
-// list of labelled bodies; `by_hand` offers a pack whose line is written by hand,
+// list of labeled bodies; `by_hand` offers a pack whose line is written by hand,
 // with the reason. Every other line stands at the top level of the estate, in the
 // order of the entries below. `requires` and `excludes` name the edges the packs
 // do not show by their param references — `satz preset-graph` derives the rest and

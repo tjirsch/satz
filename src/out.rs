@@ -1,7 +1,7 @@
 //! One output vocabulary: what a caller may ask for, and where it goes.
 //!
 //! A reporting command takes two arguments and no more: `--format`, the rendering,
-//! and `--out`, the file it lands in. One invocation produces exactly one artefact
+//! and `--out`, the file it lands in. One invocation produces exactly one artifact
 //! at exactly one named path, and the console carries nothing but the line saying
 //! where it went — on stderr, so `--format json --out - | jq` is a clean
 //! pipe. There is no format default, no second destination flag that means "also
@@ -85,7 +85,7 @@ pub(crate) fn formats(allowed: &'static [OutFormat]) -> impl clap::builder::Type
     })
 }
 
-/// The file an artefact of `format` lands in. `--out` may name it with its extension
+/// The file an artifact of `format` lands in. `--out` may name it with its extension
 /// or without one:
 ///
 /// - a name that ends in the format's extension is used as it is;
@@ -101,7 +101,7 @@ pub(crate) fn formats(allowed: &'static [OutFormat]) -> impl clap::builder::Type
 ///   it is whatever stdout is redirected into — a regular file when the caller wrote
 ///   `> log`, which once turned `--out /dev/stdout` into `/dev/stdout.txt`.
 ///
-/// The line saying where the artefact went names the resulting path.
+/// The line saying where the artifact went names the resulting path.
 pub(crate) fn target(out: PathBuf, format: OutFormat) -> Result<PathBuf, String> {
     // `-` is stdout, on every platform
     if out.as_os_str() == "-" {
@@ -137,7 +137,7 @@ pub(crate) fn target(out: PathBuf, format: OutFormat) -> Result<PathBuf, String>
     Ok(PathBuf::from(name))
 }
 
-/// How wide the prose of a text artefact may run where it lands: the terminal's width
+/// How wide the prose of a text artifact may run where it lands: the terminal's width
 /// when `--out -` reaches one, unwrapped into a file or a pipe.
 pub(crate) fn width(out: &Path) -> crate::findings::Width {
     if out.as_os_str() == "-" {
@@ -147,7 +147,7 @@ pub(crate) fn width(out: &Path) -> crate::findings::Width {
     }
 }
 
-/// Write the one artefact this invocation produces, and say where it went on
+/// Write the one artifact this invocation produces, and say where it went on
 /// stderr. The parent directory is created: a report named into a directory that
 /// does not exist yet is a path the caller meant, not a mistake.
 pub(crate) fn write_report(path: &Path, bytes: &[u8], what: &str) -> Result<(), BoxErr> {

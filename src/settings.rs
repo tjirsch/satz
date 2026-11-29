@@ -435,7 +435,7 @@ mod path_resolution_tests {
 
     #[test]
     fn a_relative_base_stays_relative() {
-        // yaml_dir is config-dir-prefixed, not canonicalised: `--config ../config.toml`
+        // yaml_dir is config-dir-prefixed, not canonicalized: `--config ../config.toml`
         // yields `../yaml`, and joining must preserve that.
         assert_eq!(
             resolve_against("../yaml", PathBuf::from("C01.yaml")),

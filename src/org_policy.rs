@@ -415,7 +415,7 @@ pub fn compute_diff(
         let constraint = &key.rsplit_once('|').map(|(_, c)| c.to_string()).unwrap_or_else(|| key.clone());
         // The live policy's own name says where it is set; the report-level parent is
         // only a fallback. `current` can hold policies fetched from several parents, so
-        // attributing them all to the report parent mislabelled folder-sourced entries.
+        // attributing them all to the report parent mislabeled folder-sourced entries.
         let entry_parent = live
             .get("name")
             .and_then(|n| n.as_str())
