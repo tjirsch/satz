@@ -42,6 +42,50 @@ same HCL code as before, and nothing a plan shows changes.
   256 deep`. No file a provider's schema describes comes near it; a file that does is missing a
   `]` or a `}`.
 
+**Six more forms are refused, and the names of earlier releases get no message of their own.**
+
+- **A number followed directly by a letter.** `[1e5]` was read as the number `1` and a param `e5`
+  — refused as `unknown param 'e5'`, or transpiled where a param `e5` exists. It is refused at its
+  line: `` malformed number `1e5` ``. A number is digits with at most one `.` and a leading `-`;
+  write the number out (`100000`), put the value in quotes if it is text (`"10m"`), and put a
+  space or a comma between a number and a param in a list (`[1, e5]`).
+- **A word before a folder's label.** Inside `google_folder { … }` an entry of two words,
+  `whatever "team" { … }`, was written as the folder `team` and the first word was dropped. It is
+  refused at its line: `` `whatever "team" { … }` inside a `google_folder` map ``. Delete the
+  first word: `team { … }`. The plan shows no change.
+- **A key the provider does not have, inside a repeated block written as a list.**
+  `lifecycle_rule = [ { bogus_key = 1 } ]` was written to `main.tf` as it stood, and `tofu
+  validate` was the first to refuse it. On a key the provider schema declares as a block, each
+  object of the list is checked like the block written with braces: `google_storage_bucket
+  lifecycle_rule: unknown key `bogus_key``. Correct the key to the provider's argument, or delete
+  it. A list on an attribute (`labels`), and a list a param holds, are not checked.
+- **An unknown escape in a string says so in the author's terms**, and so does every message that
+  named a token: `` expected a value, found `}` ``, `found the end of the file`. No edit; the
+  texts differ for anything that reads them.
+- **A param, entry field, export, statement or pack path renamed in an earlier release is no
+  longer named by its own message.** `logsink_project_name`, `use_interface_notice`,
+  `svc_iac_users_group`, the params of `workload-deployer`, `folder-workload`,
+  `project-onboarding` and `project-workload`, the removed `delegation_project_folder`,
+  `deployer_project_folder` and `folder_workload_project_folder`, the field `owner_group` of
+  `delegations`, the exports `iac_account`, `account_group` and `deploy_project_id`, the
+  statement `request`, and the pack paths under `presets/cis-extensions/` and the four packs
+  above: each is now what any unknown name is. A `use` of an old path is `file not found`; a
+  `use … when` on an old param is `unknown param`; an old field in an entry is `no field of this
+  list`; a read of an old export is `has no value`; `request <list> { … }` is an unknown resource
+  type; and an old param bound in `params { }` is a param no pack reads, which is not refused —
+  an estate still on one of these names takes the pack's default for the new one. The entries
+  below, under the release that renamed each, name the edit.
+- **`"import-existing"` in a body** is an unknown key like any other; delete the line.
+
+A byte-order mark as the first character of a file is read past, where it was refused as an
+unexpected character; `satz fmt` writes the file without it.
+
+A comment describes an input when it ends on the line before the input's name. A comment above
+`inputs {` whose first input shares the line of the brace (`inputs { workload = "shop"`) was taken
+as that input's description until `satz fmt` moved the input down; it describes no input now, in
+either layout. Move the comment inside the block, onto the line above the input, to keep the
+`description` in `variables.tf`.
+
 Two forms that were written wrong are now written right, and need no edit. An integer above
 9223372036854775807 as an attribute's value was left out — on a folder's `display_name` the
 label was written in its place — and is written digit for digit. A string with a line break —

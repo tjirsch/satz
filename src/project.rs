@@ -97,27 +97,13 @@ pub(crate) fn estate(name: &str, files: &[(String, InterfaceFile)]) -> Result<St
     let base = match bases.as_slice() {
         [one] => *one,
         [] => {
-            // a folder copied before the exports were renamed carries the old names
-            let stale: Vec<String> = files
-                .iter()
-                .filter(|(_, f)| satz_core::pipeline::RENAMED_EXPORTS.iter().any(|(old, _)| static_output(f, old).is_some()))
-                .map(|(_, f)| format!("`{}`", f.name))
-                .collect();
             return Err(format!(
-                "none of the interfaces {} carries a delegation's account — the static exports `{}`, `{}` and `{}`, which an entry of `delegations` in `presets/delegation.satz` publishes as the interface `{}<name>`: take that folder too{}",
+                "none of the interfaces {} carries a delegation's account — the static exports `{}`, `{}` and `{}`, which an entry of `delegations` in `presets/delegation.satz` publishes as the interface `{}<name>`: take that folder too",
                 listed(),
                 INFRASTRUCTURE_PROJECT,
                 ESTATE_ACCOUNT,
                 STATE_BUCKET,
                 BASE_PREFIX,
-                if stale.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        ". {} carries the names before the rename (`iac_account`, `deploy_project_id`) — it was copied from an older transpile of the organization's estate; copy it again",
-                        stale.join(", ")
-                    )
-                }
             ));
         }
         many => {
@@ -523,12 +509,7 @@ pub(crate) mod tests {
         let (base, project) = (taken("delegation-data"), taken("data-lake"));
         let files = vec![(base.0.clone(), base.2.clone()), (project.0.clone(), project.2.clone())];
         assert_eq!(default_name(&files).as_deref(), Some("data"));
-        // a folder copied before the exports were renamed is named, with what to do
-        let stale_text = base.1.replace("output \"estate_account\"", "output \"iac_account\"").replace("output \"infrastructure_project_id\"", "output \"deploy_project_id\"");
-        let stale = satz_core::satz::parse(&stale_text).unwrap().interface_file.unwrap();
-        let err = estate("data-lake", &[(base.0.clone(), stale), (project.0.clone(), project.2.clone())]).unwrap_err();
-        assert!(err.contains("`delegation-data` carries the names before the rename") && err.contains("copy it again"), "{}", err);
-        // a folder copied before the estate account's id was published is named too
+        // a folder copied before the estate account's id was published is named
         let no_id_text = base.1.replace("output \"estate_account_id\"", "output \"gone\"");
         let no_id = satz_core::satz::parse(&no_id_text).unwrap().interface_file.unwrap();
         let err = estate("data-lake", &[(base.0.clone(), no_id), (project.0.clone(), project.2.clone())]).unwrap_err();

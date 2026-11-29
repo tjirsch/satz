@@ -321,7 +321,13 @@ dot is for dotted pack names (`pack monitoring.audit_logsink`), a resource addre
 `each`. Used for param
 names, block keywords, resource types, map keys and param references.
 
-**Numbers and booleans** — bare literals (`400`, `1.5`, `-1`; no exponent) and `true` / `false`.
+**Numbers and booleans** — bare literals (`400`, `1.5`, `-1`) and `true` / `false`. A number is
+digits with at most one `.` and a leading `-`: an exponent, a suffix or a unit directly after it
+(`1e5`, `10m`) is refused, and so is an integer below -9223372036854775808 or above
+18446744073709551615 — an id that long is text, written in quotes.
+
+**A byte-order mark** (U+FEFF) as the first character of a file is read past, and `satz fmt`
+writes the file without it; anywhere else it is refused.
 
 **Strings** — single-line, double-quoted; multi-line, triple-quoted (the only
 form that may contain a raw newline; `{param}` interpolates in both forms —
@@ -670,7 +676,8 @@ variable holds; an object is refused. The value in the block is the example valu
   prerequisite check and the interface rules read the bound value — the example until a
   reader binds one — so a template transpiles and checks as it stands.
 - **The transpile writes the variable.** `variables.tf` declares `variable "<name>"`, its
-  name as written and its description the comment lines directly above the input, with
+  name as written and its description the `//` or `#` comment lines that end on the line
+  before the input's name, each on a line of its own, with
   the type its value has; `terraform.tfvars` carries the bound value as `<name> = …`; and
   every resource that reads the input reads `var.<name>` — bare where the input is the
   whole value (`labels = { cost_center = var.cost_center }`), inside a template where text
@@ -802,17 +809,18 @@ are otherwise indistinguishable from a nested attribute block such as
 **A resource type followed by a label is one resource.** At the top level of a file
 `google_storage_bucket logs { … }` is the resource `google_storage_bucket { logs { … } }`
 writes, for `google_folder` and `google_project` as for every other type. Inside a
-`google_folder { … }` map an entry of two words, `<word> "<label>" { … }`, is the folder
-`<label>`: the first word is not read.
+`google_folder { … }` map an entry is a folder's label and its body, `<label> { … }` or
+`"<label>" { … }`; an entry of two words, `<word> "<label>" { … }`, is refused at its line.
 
 **The keys inside a resource body are the schema's too**, level by level: an
 argument or block the provider does not have is a parse error naming the file,
 the line and the key. A block's own body is checked the same way
 (`spec { … }` of an organization policy, `condition { … }` under its rules); what an
 attribute carries is a value, so the keys of a `labels` map are the estate's
-own, and so are the keys of an object in a list: a repeated block is written as
-a list of objects (below), and a key inside one of its objects is not checked
-against the schema. Ten keys are satz's rather than the provider's and are written in any body
+own. A repeated block is written as a list of objects (below): on a key the schema
+declares as a block each object of the list is one block of that name, and its keys
+are checked as the block's are; the keys of an object in a list on any other key
+are the estate's own, and so are the entries of a list a param holds. Ten keys are satz's rather than the provider's and are written in any body
 they belong to:
 
 | key | what it is |
@@ -3409,6 +3417,16 @@ empty interpolation {} (use {{}} for a literal brace)
 newline in single-line string (use """ for multi-line)
 unterminated block comment
 malformed number `1.2.3`
+malformed number `1e5` — a number is digits with at most one `.` and a leading `-` (`400`, `1.5`, `-1`), without exponent, suffix or unit; write the number out, quote it if it is text, and put a space or a comma between a number and a name
+number `99999999999999999999999` is outside what satz reads — an integer from -9223372036854775808 to 18446744073709551615, or a decimal; an id that long is text: write it in quotes
+unknown escape `\t` — a string reads `\n`, `\"` and `\\`; write a backslash as `\\`
+a byte-order mark (U+FEFF) inside the file — it is read only as the first character of a file; delete it
+expected a value, found `}`
+expected a value, found the end of the file
+unexpected `}` at top level
+use: expected a path string, found `=`
+unterminated string inside an hcl block
+unterminated template sequence in a string inside an hcl block — a `${` or `%{` without its `}`
 unknown param 'no_such_param'
 params: `a` is declared twice — line 3 and line 7; the second binding would be ignored, so delete the one that is not meant
 param `par01`: two used files declare it with different defaults — "from-a" in a.satz (line 4), "from-b" in b.satz (line 4). A param is one value in the whole estate, so b.satz would read the value of a.satz. A binding in the estate does not settle it: the two files mean different things by one name. Rename the param in the pack it belongs to, with the pack's name as its prefix, or give both the same default
@@ -3446,6 +3464,7 @@ use … as google_cloud_identity_group inside `google_org_policy_policy { … }`
 use "old-pack.yaml": a pack is Satz — satz v0.71.0 is the last release that converts the pre-Satz YAML dialect
 use "x.satz": file not found
 cyclic `use`: main.satz → a.satz → b.satz → a.satz
+use "p64.satz": `use` nested more than 64 files deep — a file that uses itself, directly or through another?
 use "vm.satz" named web: the pack `vm` does not say `multiple` in its header — the word is its author's promise that the cloud names of what the pack creates come from its params, so that two named uses create two resources and not one resource twice. A named use takes a pack whose header is `pack <name> version "…" multiple`; use this one without `named`
 params: `web.vm_nmae` binds the param `vm_nmae` of the named use `web`, and vm.satz declares no param `vm_nmae` — its params are `vm_name`, `vm_zone`
 params: `web.vm_zone` binds the param `vm_zone` of a named use `web`, and no `use … named web` stands at the top level of this file — this file has none. A param's name holds no dot otherwise
@@ -3456,6 +3475,9 @@ use "vm.satz" named web: the param `web__x`, declared in main.satz (line 4) begi
 add-preset presets/organization-budget.satz: line 9 uses `presets/organization-budget.satz` named team — a preset of the library is used once, by one line without `named`: no preset says `multiple`, the word a pack says to be used several times. Write `use "presets/organization-budget.satz"` on that line, then switch it
 `terraform` is declared twice — one block per estate
 google_org_policy_policy.p is declared twice in this file with different bodies (first at line 7)
+`whatever "team" { … }` inside a `google_folder` map: an entry there is a folder's label and its body, `team { … }` or `"team" { … }` — `whatever` before the label is read by nothing; delete it
+google_storage_bucket lifecycle_rule: unknown key `bogus_key` — the provider schema names no such argument or block here
+write: two resources write the same address `google_folder.a_b` (main.satz:15 and main.satz:18) — one would silently overwrite the other in main.tf
 google_folder.shared is declared twice in this file under different parents: under folder "alpha" at line 17 and under folder "beta" here — one address is one resource, so give each its own label
 grant: unknown key `description` in a conditional grant object — the keys are `role`, `condition`, "import-id"
 claim: resources = [...] is required (a claim ships its witnesses)
@@ -3486,7 +3508,6 @@ private google_folder.x.y: the statement names one resource of the estate, `goog
 private google_folder.x: written twice (line 28 and line 29)
 entries topics: `key` names the field that names an entry
 entries topics: the key `name` is not among the fields [topic, region]
-`request` was renamed to `entries` — the statement that declares what one entry of a list param looks like is `entries <list param> { … }`, with the same body. Change the word on this line; `satz get-presets --force` refreshes the presets that still write it
 duty: write it as an attribute, `duty_<id> = "text"`
 ```
 
@@ -3541,9 +3562,6 @@ Lists and blocks nest 256 levels deep in one file.
   `hcl`, `action`, `inputs`, `interface`, `export … = all <type>` or `offers`; its list params
   take no contribution.
 - **`private` and `suppress` are read from the estate's own files**, never from a used one.
-- **A key inside an object of a list is not checked against the schema.** A repeated block
-  is a list of objects (§6.4), so a misspelled argument in `lifecycle_rule = [ { … } ]`
-  transpiles as written.
 - **`satz apply` does not run actions.** `run-actions` is a separate verb, and
   `phase` only orders and selects — nothing enforces that a `before-apply`
   action ran before the apply. Coupling the two would change what `plan` means,

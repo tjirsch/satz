@@ -537,34 +537,10 @@ fi
 sed 's|{ name = "rag-acme" delegation = "rag" }|{ name = "rag-acme" delegation = "ghost" }|' tmp/fw-org.satz > tmp/fw-ghost.satz
 fw_run tmp/fw-ghost.satz > tmp/fw-ghost.txt 2>&1 && fail "a folder for a delegation nobody declared transpiled"
 grep -q 'google_service_account.deploy_ghost' tmp/fw-ghost.txt && grep -q 'deploy_rag, deploy_shop' tmp/fw-ghost.txt || fail "the refusal does not name the missing account and those that exist:\n$(cat tmp/fw-ghost.txt)"
-# the pack these replaced: its path, its params and its request lists are refused by name
-sed 's|presets/delegation.satz|presets/folder-workload.satz|' tmp/fw-org.satz > tmp/fw-oldpath.satz
-fw_run tmp/fw-oldpath.satz > tmp/fw-old.txt 2>&1 && fail "the old pack path transpiled"
-grep -q 'moved to "presets/delegation.satz"' tmp/fw-old.txt || fail "the old path's refusal does not name the new pack:\n$(cat tmp/fw-old.txt)"
-for pair in use_delegation:use_folder_workload delegations:folder_workloads delegated_folders:folder_workload_folders; do
-  new=${pair%%:*}; old=${pair##*:}
-  sed "s|^  $new\( *\)= |  $old\1= |" tmp/fw-org.satz > tmp/fw-oldparam.satz
-  grep -q "^  $old  *= " tmp/fw-oldparam.satz || fail "the estate with the old param $old was not written"
-  fw_run tmp/fw-oldparam.satz > tmp/fw-old.txt 2>&1 && fail "the old param $old transpiled"
-  grep -q "param \`$old\` was renamed to \`$new\`" tmp/fw-old.txt || fail "the refusal of $old does not name $new:\n$(cat tmp/fw-old.txt)"
-done
-# the names renamed before 1.0 (ADR 0096): each is refused by name, naming the new one
-sed "s|^  estate_account_user_group\( *\)= |  svc_iac_users_group\1= |" tmp/fw-org.satz > tmp/fw-oldparam.satz
-grep -q '^  svc_iac_users_group  *= ' tmp/fw-oldparam.satz || fail "the estate with svc_iac_users_group was not written"
-fw_run tmp/fw-oldparam.satz > tmp/fw-old.txt 2>&1 && fail "svc_iac_users_group transpiled"
-grep -q 'param `svc_iac_users_group` was renamed to `estate_account_user_group`' tmp/fw-old.txt || fail "the refusal of svc_iac_users_group does not name estate_account_user_group:\n$(cat tmp/fw-old.txt)"
-sed 's|^  use_delegation  *= true|&\
-  delegation_project_folder = "google_folder.infra_folder.name"|' tmp/fw-org.satz > tmp/fw-oldparam.satz
-fw_run tmp/fw-oldparam.satz > tmp/fw-old.txt 2>&1 && fail "delegation_project_folder transpiled"
-grep -q 'param `delegation_project_folder` was removed' tmp/fw-old.txt && grep -q 'infrastructure folder' tmp/fw-old.txt || fail "the refusal of delegation_project_folder does not say where the projects are:\n$(cat tmp/fw-old.txt)"
 sed 's|^  workload_folder_name\( *\)= "Workloads"|  workload_folder_name\1= ""|' tmp/fw-org.satz > tmp/fw-noworkload.satz
 grep -q '^  workload_folder_name  *= ""' tmp/fw-noworkload.satz || fail "the estate with an empty workload_folder_name was not written"
 fw_run tmp/fw-noworkload.satz > tmp/fw-old.txt 2>&1 && fail "an empty workload_folder_name transpiled"
 grep -q '`workload_folder_name` is required' tmp/fw-old.txt || fail "the refusal of an empty workload_folder_name does not name the question:\n$(cat tmp/fw-old.txt)"
-sed 's|{ name = "shop" estate_account_user_group = |{ name = "shop" owner_group = |' tmp/fw-org.satz > tmp/fw-oldfield.satz
-grep -q 'owner_group' tmp/fw-oldfield.satz || fail "the estate with owner_group was not written"
-fw_run tmp/fw-oldfield.satz > tmp/fw-old.txt 2>&1 && fail "an entry with owner_group transpiled"
-grep -q 'has `owner_group`, which was renamed to `estate_account_user_group`' tmp/fw-old.txt || fail "the refusal of owner_group does not name estate_account_user_group:\n$(cat tmp/fw-old.txt)"
 grep -q 'infrastructure_project_id' "$fwi/delegation-shop/delegation-shop/satz/interface.satz" && grep -q 'estate_account_user_group' "$fwi/delegation-shop/delegation-shop/satz/interface.satz" || fail "the delegation's interface does not publish the new names:\n$(cat "$fwi/delegation-shop/delegation-shop/satz/interface.satz")"
 grep -A6 '^resource "google_project" "deploy_rag"' "$fwm" | grep -q 'folder_id *= google_folder.infra_folder.name' || fail "a delegation's infrastructure project is not in the infrastructure folder:\n$(grep -A6 '^resource "google_project" "deploy_rag"' "$fwm")"
 printf 'pack pay_request version "1.0"\n\nparams {\n  contributes_folder_workloads = [\n    { name = "pay" estate_account_user_group = "gcp-pay@example.com" },\n  ]\n}\n' > tmp/fw-request.satz
@@ -690,17 +666,6 @@ assert {"scope": "project", "roles": ["roles/storage.admin"], "permission": "sto
 for gone in ("delegation", "request", "not_delegated_apis"):
     assert gone not in r, gone
 PY
-# the pack this one replaced: its path and its params are refused by name
-sed 's|presets/delegated-projects.satz|presets/project-workload.satz|' tmp/pw-org.satz > tmp/pw-old.satz
-"$satz" --config "$ex" transpile "$PWD/tmp/pw-old.satz" --output "$PWD/tmp/pw/hcl" --check > tmp/pw-old.txt 2>&1 && fail "the old project pack path transpiled"
-grep -q 'moved to "presets/delegated-projects.satz"' tmp/pw-old.txt || fail "the old path's refusal does not name the new pack:\n$(cat tmp/pw-old.txt)"
-for pair in use_delegated_projects:use_project_workload delegated_projects:project_workload_projects delegated_projects_folder:project_workload_folder; do
-  new=${pair%%:*}; old=${pair##*:}
-  sed "s|^  $new\( *\)= |  $old\1= |" tmp/pw-org.satz > tmp/pw-old.satz
-  grep -q "^  $old  *= " tmp/pw-old.satz || fail "the estate with the old param $old was not written"
-  "$satz" --config "$ex" transpile "$PWD/tmp/pw-old.satz" --output "$PWD/tmp/pw/hcl" --check > tmp/pw-old.txt 2>&1 && fail "the old param $old transpiled"
-  grep -q "param \`$old\` was renamed to \`$new\`" tmp/pw-old.txt || fail "the refusal of $old does not name $new:\n$(cat tmp/pw-old.txt)"
-done
 # the example organization's own interfaces are what the steps after this one read
 "$satz" --config "$ex" transpile C0example.satz > tmp/example-org.txt 2>&1 || fail "the example organization does not transpile after the delegated-projects step"
 

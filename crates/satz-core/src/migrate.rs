@@ -173,7 +173,7 @@ fn value_expr(v: &serde_yaml::Value, indent: usize) -> Result<String, MigrateErr
                         if m.values().all(is_scalar_like) {
                             let mut fields = Vec::new();
                             for (k, v) in m {
-                                let (key, _) = key_expr(k)?;
+                                let key = key_expr(k, KeyAt { top_level: false, block: false })?;
                                 fields.push(format!("{} = {}", key, value_expr(v, indent + 2)?));
                             }
                             let _ = writeln!(out, "{}{{ {} }},", pad, fields.join(" "));
@@ -196,27 +196,41 @@ fn value_expr(v: &serde_yaml::Value, indent: usize) -> Result<String, MigrateErr
     }
 }
 
-fn key_expr(k: &serde_yaml::Value) -> Result<(String, bool), MigrateError> {
-    // returns (rendered key, is_identifier)
+/// Where a key is written, which decides whether a bare word there is read as a key.
+#[derive(Clone, Copy)]
+struct KeyAt {
+    /// at the top level of the file, where every statement keyword opens its statement
+    top_level: bool,
+    /// the key opens a `{ … }` block rather than carrying a value
+    block: bool,
+}
+
+/// A key as Satz text: bare where the parser reads the bare word as a key, quoted
+/// otherwise — a word that is no identifier, and a word the parser reads as the start of
+/// a statement where the key stands (`use = "batch"` inside a body is a `use` statement,
+/// `"use" = "batch"` the key). The parser answers that itself
+/// (`satz::bare_word_is_a_key`), so a statement it gains is quoted from then on.
+fn key_expr(k: &serde_yaml::Value, at: KeyAt) -> Result<String, MigrateError> {
     match k {
         serde_yaml::Value::String(s) => {
             if let Some(name) = as_ref_name(s) {
-                return Ok((format!("\"{{{}}}\"", ident_from_name(name)), false));
+                return Ok(format!("\"{{{}}}\"", ident_from_name(name)));
             }
             let ident_ok = !s.is_empty()
                 && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if ident_ok {
-                Ok((s.clone(), true))
+            if ident_ok && crate::satz::bare_word_is_a_key(s, at.top_level, at.block) {
+                Ok(s.clone())
             } else {
-                Ok((format!("\"{}\"", esc(s)), false))
+                Ok(format!("\"{}\"", esc(s)))
             }
         }
         serde_yaml::Value::Tagged(t) if t.tag.to_string().trim_start_matches('!') == "format" => {
             let seq = t.value.as_sequence().ok_or_else(|| MigrateError { msg: "!format key".into() })?;
-            Ok((format!("\"{}\"", format_to_interpolation(seq)?), false))
+            Ok(format!("\"{}\"", format_to_interpolation(seq)?))
         }
-        other => err(format!("unsupported key {:?}", other)),
+        serde_yaml::Value::Bool(_) | serde_yaml::Value::Number(_) | serde_yaml::Value::Null => err("unsupported key: a key is text, and this one is a number, a bool or empty"),
+        serde_yaml::Value::Sequence(_) | serde_yaml::Value::Mapping(_) | serde_yaml::Value::Tagged(_) => err("unsupported key: a key is text, and this one is a list, an object or a tagged value"),
     }
 }
 
@@ -255,7 +269,8 @@ fn emit_entries(m: &serde_yaml::Mapping, out: &mut String, indent: usize) -> Res
         if v.is_null() {
             continue;
         }
-        let (key, _) = key_expr(k)?;
+        let block = as_block(v).is_some() || repeated_grant_maps(k, v).is_some();
+        let key = key_expr(k, KeyAt { top_level: false, block })?;
         if let Some(maps) = repeated_grant_maps(k, v) {
             for child in maps {
                 let _ = writeln!(out, "{}{} {{", pad, key);
@@ -456,7 +471,8 @@ pub fn convert_value_with_locals(
     }
 
     for (k, v) in top {
-        let (key, is_ident) = key_expr(k)?;
+        let block = as_block(v).is_some() || repeated_grant_maps(k, v).is_some();
+        let key = key_expr(k, KeyAt { top_level: true, block })?;
         if let Some(maps) = repeated_grant_maps(k, v) {
             for child in maps {
                 let _ = writeln!(out, "{} {{", key);
@@ -472,7 +488,6 @@ pub fn convert_value_with_locals(
                 out.push_str("}\n\n");
             }
             None => {
-                let _ = is_ident;
                 // fragment packs: top-level entry with a value (IAM member -> roles list,
                 // scalar attrs) — legal Satz since top-level `key = value` landed
                 let _ = writeln!(out, "{} = {}\n", key, value_expr(v, 0)?);
@@ -665,5 +680,84 @@ mod type_key_tests {
     fn attribute_blocks_are_left_alone() {
         let out = normalize_type_keys("project_iam_member {\n  labels {\n  }\n}\n", &types);
         assert!(out.contains("  labels {"), "{}", out);
+    }
+}
+
+/// What the printer writes, the parser reads back as written.
+#[cfg(test)]
+mod round_trip_tests {
+    use super::*;
+    use crate::satz::{parse, Entry, Key, StrPart, Value, STATEMENT_KEYWORDS};
+
+    fn is_key(k: &Key, word: &str) -> bool {
+        match k {
+            Key::Ident(s) => s == word,
+            Key::Str(parts) => matches!(parts.as_slice(), [StrPart::Lit(s)] if s == word),
+        }
+    }
+
+    /// Every statement keyword, and the words that are keywords only by position, as a
+    /// key in every place the printer writes one: the top level, a body, an object in a
+    /// list — carrying a value and opening a block. Each comes back as that key.
+    #[test]
+    fn a_keyword_as_a_key_is_printed_so_that_it_parses_back_as_that_key() {
+        let words: Vec<&str> = STATEMENT_KEYWORDS.iter().copied().chain(["each", "when", "by", "as", "not", "none", "true", "false", "all", "terraform", "providers"]).collect();
+        for word in words {
+            let mut labels = serde_yaml::Mapping::new();
+            labels.insert(word.into(), "batch".into());
+            let mut nested = serde_yaml::Mapping::new();
+            nested.insert("x".into(), 1.into());
+            let mut body = serde_yaml::Mapping::new();
+            body.insert("labels".into(), serde_yaml::Value::Mapping(labels.clone()));
+            body.insert(word.into(), "batch".into());
+            body.insert("listed".into(), serde_yaml::Value::Sequence(vec![serde_yaml::Value::Mapping(labels)]));
+            let mut blocks = serde_yaml::Mapping::new();
+            blocks.insert(word.into(), serde_yaml::Value::Mapping(nested.clone()));
+            let mut map = serde_yaml::Mapping::new();
+            map.insert("b".into(), serde_yaml::Value::Mapping(body));
+            map.insert("c".into(), serde_yaml::Value::Mapping(blocks));
+            let mut top = serde_yaml::Mapping::new();
+            top.insert("google_storage_bucket".into(), serde_yaml::Value::Mapping(map));
+            // at the top level a value and a block cannot share a key: one document each
+            let mut top_block = top.clone();
+            top.insert(word.into(), "batch".into());
+            top_block.insert(word.into(), serde_yaml::Value::Mapping(nested));
+
+            for doc in [&top, &top_block] {
+                let text = convert_value(doc, "estate", "e", &[], &[]).unwrap();
+                let file = parse(&text).unwrap_or_else(|e| panic!("`{}` as a key does not parse back: {}\n{}", word, e, text));
+                let [Entry::Map { key, body: map, .. }, at_top] = file.items.as_slice() else { panic!("`{}`: two top-level entries\n{}", word, text) };
+                assert!(is_key(key, "google_storage_bucket"));
+                assert!(matches!(at_top, Entry::Attr { key, .. } | Entry::Map { key, name: None, .. } if is_key(key, word)), "`{}` at the top level\n{}", word, text);
+                let [Entry::Map { body: b, .. }, Entry::Map { body: c, .. }] = map.as_slice() else { panic!("`{}`: two bodies\n{}", word, text) };
+                let [Entry::Map { body: labels, .. }, own, Entry::Attr { value: Value::List(listed), .. }] = b.as_slice() else { panic!("`{}`: three entries\n{}", word, text) };
+                assert!(matches!(labels.as_slice(), [Entry::Attr { key, .. }] if is_key(key, word)), "`{}` in a nested block\n{}", word, text);
+                assert!(matches!(own, Entry::Attr { key, .. } if is_key(key, word)), "`{}` in a body\n{}", word, text);
+                assert!(matches!(listed.as_slice(), [Value::Obj(o)] if matches!(o.as_slice(), [Entry::Attr { key, .. }] if is_key(key, word))), "`{}` in an object of a list\n{}", word, text);
+                assert!(matches!(c.as_slice(), [Entry::Map { key, name: None, .. }] if is_key(key, word)), "`{}` opening a block\n{}", word, text);
+                // nothing became a statement
+                assert!(file.hcl_blocks.is_empty() && file.params.is_empty() && file.claims.is_empty(), "`{}`\n{}", word, text);
+            }
+        }
+    }
+
+    /// A word the parser reads as a key stays bare: an import does not quote what needs none.
+    #[test]
+    fn a_key_is_quoted_only_where_the_bare_word_is_read_as_something_else() {
+        let mut body = serde_yaml::Mapping::new();
+        for k in ["action", "use", "interface", "name"] {
+            body.insert(k.into(), "v".into());
+        }
+        let mut hcl = serde_yaml::Mapping::new();
+        hcl.insert("x".into(), 1.into());
+        body.insert("hcl".into(), serde_yaml::Value::Mapping(hcl));
+        let mut map = serde_yaml::Mapping::new();
+        map.insert("r".into(), serde_yaml::Value::Mapping(body));
+        let mut top = serde_yaml::Mapping::new();
+        top.insert("google_compute_firewall".into(), serde_yaml::Value::Mapping(map));
+        let text = convert_value(&top, "estate", "e", &[], &[]).unwrap();
+        for line in ["    action = \"v\"", "    \"use\" = \"v\"", "    interface = \"v\"", "    name = \"v\"", "    \"hcl\" {"] {
+            assert!(text.lines().any(|l| l == line), "{}\n{}", line, text);
+        }
     }
 }

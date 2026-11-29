@@ -722,7 +722,8 @@ pub struct File {
 }
 
 /// One entry of `inputs { … }`: a param that is the template's contract. The default is
-/// the example value; the comment lines directly above it are its description.
+/// the example value; the line comments directly above it are its description
+/// (`significant_with_descriptions`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputDecl {
     pub name: String,
@@ -797,6 +798,130 @@ impl std::fmt::Display for SatzError {
 }
 impl std::error::Error for SatzError {}
 
+/// A token, a value or an entry as the author wrote it — what a message says was found.
+/// Never Rust's debug form: `=`, not `Some(Eq)`.
+trait Written {
+    /// The text itself, without quotation.
+    fn bare(&self) -> String;
+    /// The text as a message cites it.
+    fn written(&self) -> String {
+        format!("`{}`", self.bare())
+    }
+}
+
+/// A string's parts back as source text, cut after a line's worth.
+fn str_source(parts: &[StrPart]) -> String {
+    let mut out = String::from("\"");
+    for p in parts {
+        match p {
+            StrPart::Lit(s) => {
+                for c in s.chars() {
+                    match c {
+                        '\n' => out.push_str("\\n"),
+                        '"' => out.push_str("\\\""),
+                        '\\' => out.push_str("\\\\"),
+                        '{' => out.push_str("{{"),
+                        '}' => out.push_str("}}"),
+                        c => out.push(c),
+                    }
+                }
+            }
+            StrPart::Param(r) => out.push_str(&format!("{{{}}}", r)),
+        }
+    }
+    if out.chars().count() > 60 {
+        out = out.chars().take(60).collect::<String>() + "…";
+    }
+    out.push('"');
+    out
+}
+
+impl Written for Tok {
+    fn bare(&self) -> String {
+        match self {
+            Tok::Ident(id) => id.clone(),
+            Tok::Hcl(..) => "hcl { … }".into(),
+            Tok::Str(parts) => str_source(parts),
+            Tok::Num(n) => n.clone(),
+            Tok::LBrace => "{".into(),
+            Tok::RBrace => "}".into(),
+            Tok::LBrack => "[".into(),
+            Tok::RBrack => "]".into(),
+            Tok::Eq => "=".into(),
+            Tok::Comma => ",".into(),
+            Tok::Comment(c) => c.clone(),
+            Tok::Newline => "a line end".into(),
+        }
+    }
+}
+
+impl Written for (Tok, usize) {
+    fn bare(&self) -> String {
+        self.0.bare()
+    }
+}
+
+impl Written for Key {
+    fn bare(&self) -> String {
+        match self {
+            Key::Ident(k) => k.clone(),
+            Key::Str(parts) => str_source(parts),
+        }
+    }
+}
+
+impl Written for Value {
+    fn bare(&self) -> String {
+        match self {
+            Value::Str(parts) => str_source(parts),
+            Value::Num(n) => n.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Ref(r) => r.clone(),
+            Value::List(_) => "[ … ]".into(),
+            Value::Obj(_) => "{ … }".into(),
+            Value::None => NONE.into(),
+        }
+    }
+}
+
+impl Written for Entry {
+    fn bare(&self) -> String {
+        match self {
+            Entry::Attr { key, value, .. } => format!("{} = {}", key.bare(), value.bare()),
+            Entry::Map { key, name: Some(name), .. } => format!("{} {} {{ … }}", key.bare(), name.bare()),
+            Entry::Map { key, name: None, .. } => format!("{} {{ … }}", key.bare()),
+            Entry::When { entry, .. } => format!("{} when …", entry.bare()),
+            Entry::Use { path, .. } => format!("use \"{}\"", path),
+            Entry::Each { list, key, .. } => format!("each {} by {} {{ … }}", list, key),
+        }
+    }
+}
+
+impl<T: Written> Written for &T {
+    fn bare(&self) -> String {
+        (*self).bare()
+    }
+    fn written(&self) -> String {
+        (*self).written()
+    }
+}
+
+/// What stands where something else was expected: the token, or the end of the file.
+impl<T: Written> Written for Option<T> {
+    fn bare(&self) -> String {
+        match self {
+            Some(t) => t.bare(),
+            None => "the end of the file".into(),
+        }
+    }
+    fn written(&self) -> String {
+        match self {
+            Some(t) => t.written(),
+            None => "the end of the file".into(),
+        }
+    }
+}
+
 fn err<T>(line: usize, msg: impl Into<String>) -> Result<T, SatzError> {
     Err(SatzError { line, msg: msg.into() })
 }
@@ -815,8 +940,74 @@ fn lit_str(parts: &[StrPart], line: usize, what: &str) -> Result<String, SatzErr
     }
 }
 
+/// One quoted HCL string, copied verbatim into `out`: from the `"` at `open` to the `"`
+/// that closes it. A `${ … }` or `%{ … }` inside it is a template sequence, whose braces
+/// nest and which may hold strings of its own — `"${replace("x", "}", "")}"` is one
+/// string — so the first `"` after the opening one is not necessarily its end, and a
+/// brace inside it never counts for the block. `$${` and `%%{` are the literal `${` and
+/// `%{`. Returns the index after the closing quote.
+fn scan_hcl_string(b: &[char], open: usize, line: &mut usize, out: &mut String, nesting: usize) -> Result<usize, SatzError> {
+    let open_line = *line;
+    if nesting > MAX_NESTING {
+        return err(open_line, format!("strings and template sequences nested more than {} deep inside an hcl block", MAX_NESTING));
+    }
+    out.push('"');
+    let mut i = open + 1;
+    while i < b.len() {
+        match b[i] {
+            '\\' => {
+                out.push('\\');
+                if let Some(&n) = b.get(i + 1) {
+                    out.push(n);
+                    if n == '\n' {
+                        *line += 1;
+                    }
+                }
+                i += 2;
+            }
+            '"' => {
+                out.push('"');
+                return Ok(i + 1);
+            }
+            c @ ('$' | '%') if b.get(i + 1) == Some(&c) && b.get(i + 2) == Some(&'{') => {
+                out.extend([c, c, '{']);
+                i += 3;
+            }
+            c @ ('$' | '%') if b.get(i + 1) == Some(&'{') => {
+                out.extend([c, '{']);
+                i += 2;
+                let mut depth = 1usize;
+                while depth > 0 {
+                    match b.get(i) {
+                        None => return err(open_line, "unterminated template sequence in a string inside an hcl block — a `${` or `%{` without its `}`"),
+                        Some('"') => i = scan_hcl_string(b, i, line, out, nesting + 1)?,
+                        Some(&ch) => {
+                            match ch {
+                                '{' => depth += 1,
+                                '}' => depth -= 1,
+                                '\n' => *line += 1,
+                                _ => {}
+                            }
+                            out.push(ch);
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            ch => {
+                if ch == '\n' {
+                    *line += 1;
+                }
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    err(open_line, "unterminated string inside an hcl block")
+}
+
 /// Raw-capture the body of `hcl { … }`: everything between the outer braces,
-/// verbatim. Brace counting steps over quoted strings, comments and heredocs so
+/// verbatim. Brace counting steps over quoted strings (`scan_hcl_string`), comments and heredocs so
 /// ordinary Terraform bodies survive unharmed. Returns (body, next_index, line).
 fn scan_hcl_body(b: &[char], open_brace: usize, open_line: usize) -> Result<(String, usize, usize), SatzError> {
     let mut i = open_brace + 1;
@@ -857,32 +1048,7 @@ fn scan_hcl_body(b: &[char], open_brace: usize, open_line: usize) -> Result<(Str
                     i += 2;
                 }
             }
-            '"' => {
-                out.push('"');
-                i += 1;
-                while i < b.len() {
-                    if b[i] == '\\' {
-                        out.push('\\');
-                        if let Some(&n) = b.get(i + 1) {
-                            out.push(n);
-                            if n == '\n' {
-                                line += 1;
-                            }
-                        }
-                        i += 2;
-                        continue;
-                    }
-                    let ch = b[i];
-                    out.push(ch);
-                    i += 1;
-                    if ch == '"' {
-                        break;
-                    }
-                    if ch == '\n' {
-                        line += 1;
-                    }
-                }
-            }
+            '"' => i = scan_hcl_string(b, i, &mut line, &mut out, 0)?,
             '<' if b.get(i + 1) == Some(&'<') => {
                 out.push_str("<<");
                 i += 2;
@@ -1022,7 +1188,8 @@ fn try_lex_hcl(b: &[char], after_kw: usize, line: usize) -> Result<Option<LexedH
 
 /// A token with where it sits in the source: `line` (1-based) and the char range
 /// `start..end` into `src.chars()`. Trivia — comments and newlines — is lexed only
-/// on request, for the formatter and the language server, never for the parser.
+/// on request: for the formatter, the language server, and the parser's reading of an
+/// input's description.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub tok: Tok,
@@ -1031,9 +1198,7 @@ pub struct Token {
     pub end: usize,
 }
 
-fn lex(src: &str) -> Result<Vec<(Tok, usize)>, SatzError> {
-    Ok(lex_spanned(src, false)?.into_iter().map(|t| (t.tok, t.line)).collect())
-}
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
 pub fn lex_spanned(src: &str, trivia: bool) -> Result<Vec<Token>, SatzError> {
     let mut toks = Vec::new();
@@ -1054,6 +1219,12 @@ pub fn lex_spanned(src: &str, trivia: bool) -> Result<Vec<Token>, SatzError> {
                 Tok::Newline
             }
             ' ' | '\t' | '\r' => {
+                i += 1;
+                continue;
+            }
+            // A UTF-8 byte-order mark, which some editors put first in a file: read past.
+            // It is no token, so `satz fmt` writes the file without it.
+            BYTE_ORDER_MARK if i == 0 => {
                 i += 1;
                 continue;
             }
@@ -1182,7 +1353,8 @@ pub fn lex_spanned(src: &str, trivia: bool) -> Result<Vec<Token>, SatzError> {
                                 Some('n') => lit.push('\n'),
                                 Some('"') => lit.push('"'),
                                 Some('\\') => lit.push('\\'),
-                                other => return err(line, format!("unknown escape \\{:?}", other)),
+                                Some(other) => return err(line, format!("unknown escape `\\{}` — a string reads `\\n`, `\\\"` and `\\\\`; write a backslash as `\\\\`", other)),
+                                None => return err(line, "a `\\` at the end of the file — the string is not closed"),
                             }
                             i += 2;
                         }
@@ -1209,6 +1381,15 @@ pub fn lex_spanned(src: &str, trivia: bool) -> Result<Vec<Token>, SatzError> {
                 if dots > 1 || n.ends_with('.') {
                     return Err(SatzError { line, msg: format!("malformed number `{}`", n) });
                 }
+                // `1e5` is not `1` and then a param `e5`: a number ends where a word cannot go on
+                if b.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+                    let mut rest = String::new();
+                    while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_' || b[i] == '.') {
+                        rest.push(b[i]);
+                        i += 1;
+                    }
+                    return err(line, format!("malformed number `{}{}` — a number is digits with at most one `.` and a leading `-` (`400`, `1.5`, `-1`), without exponent, suffix or unit; write the number out, quote it if it is text, and put a space or a comma between a number and a name", n, rest));
+                }
                 Tok::Num(n)
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
@@ -1227,6 +1408,8 @@ pub fn lex_spanned(src: &str, trivia: bool) -> Result<Vec<Token>, SatzError> {
                 }
                 Tok::Ident(id)
             }
+            BYTE_ORDER_MARK => return err(line, "a byte-order mark (U+FEFF) inside the file — it is read only as the first character of a file; delete it"),
+            other if other.is_control() || other.is_whitespace() => return err(line, format!("unexpected character U+{:04X}", other as u32)),
             other => return err(line, format!("unexpected character '{}'", other)),
         };
         toks.push(Token { tok, line: start_line, start, end: i });
@@ -1278,7 +1461,7 @@ impl P {
         let line = self.line();
         match self.next() {
             Some(t) if t == want => Ok(()),
-            other => err(line, format!("expected {} but found {:?}", what, other)),
+            other => err(line, format!("expected {} but found {}", what, other.written())),
         }
     }
 
@@ -1314,7 +1497,7 @@ impl P {
                 let body = self.entries()?;
                 Ok(Value::Obj(body))
             }
-            other => err(line, format!("expected a value, found {:?}", other)),
+            other => err(line, format!("expected a value, found {}", other.written())),
         }
     }
 
@@ -1367,14 +1550,14 @@ impl P {
                     self.next();
                     let key = match self.next() {
                         Some(Tok::Ident(k)) if !k.contains('.') => k,
-                        other => return err(line, format!("each {} by: expected the field of each entry that labels its body, found {:?}", list, other)),
+                        other => return err(line, format!("each {} by: expected the field of each entry that labels its body, found {}", list, other.written())),
                     };
                     let label = if matches!(self.peek(), Some(Tok::Ident(a)) if a == "as") {
                         self.next();
                         match self.next() {
                             Some(Tok::Str(parts)) => Some(parts),
                             other => {
-                                return err(line, format!("each {} by {} as: expected the label of each body as a string that reads the entry, `\"{{each.{}}}_…\"`, found {:?}", list, key, key, other))
+                                return err(line, format!("each {} by {} as: expected the label of each body as a string that reads the entry, `\"{{each.{}}}_…\"`, found {}", list, key, key, other.written()))
                             }
                         }
                     } else {
@@ -1391,7 +1574,7 @@ impl P {
                         match self.next() {
                             Some(Tok::Ident(f)) if !f.contains('.') => Some(EachWhen { field: f, not }),
                             other => {
-                                return err(line, format!("each {} by {} when: expected the field an entry must carry for its body to be written, found {:?}", list, key, other))
+                                return err(line, format!("each {} by {} when: expected the field an entry must carry for its body to be written, found {}", list, key, other.written()))
                             }
                         }
                     } else {
@@ -1454,12 +1637,12 @@ impl P {
                             });
                         }
                         other => {
-                            return err(line, format!("after key: expected '=', '{{' or a name, found {:?}", other))
+                            return err(line, format!("after key: expected '=', '{{' or a name, found {}", other.written()))
                         }
                     }
                 }
                 Some(Tok::Hcl(..)) => return err(line, statement_in_a_block("hcl")),
-                Some(other) => return err(line, format!("unexpected {:?} in block", other)),
+                Some(other) => return err(line, format!("unexpected {} in block", other.written())),
             }
         }
     }
@@ -1488,7 +1671,7 @@ impl P {
         }
         match self.next() {
             Some(Tok::Ident(name)) if !name.contains('.') || (name.starts_with("each.") && name.matches('.').count() == 1 && name.len() > 5) => Ok(Cond { name, not }),
-            other => err(line, format!("when: expected a param, or inside an `each` a field of the entry as `each.<field>`, found {:?}", other)),
+            other => err(line, format!("when: expected a param, or inside an `each` a field of the entry as `each.<field>`, found {}", other.written())),
         }
     }
 
@@ -1504,7 +1687,7 @@ impl P {
                     [StrPart::Lit(v)] => Ok(v.clone()),
                     _ => err(line, format!("claim {}: no interpolation allowed", what)),
                 },
-                other => err(line, format!("claim: expected {} string, found {:?}", what, other)),
+                other => err(line, format!("claim: expected {} string, found {}", what, other.written())),
             }
         };
         let framework = take_str("framework", self)?;
@@ -1513,7 +1696,7 @@ impl P {
         let coverage = match self.next() {
             Some(Tok::Ident(c)) if c == "implements" || c == "contributes" || c == "deviates" => c,
             other => {
-                return err(line, format!("claim: expected implements|contributes|deviates, found {:?}", other))
+                return err(line, format!("claim: expected implements|contributes|deviates, found {}", other.written()))
             }
         };
         self.expect(Tok::LBrace, "'{' after claim header")?;
@@ -1575,7 +1758,7 @@ impl P {
                     let text = lit_str(&parts, l, &format!("claim: {}", k))?;
                     decl.duties.push((k.trim_start_matches("duty_").replace('_', "-"), text));
                 }
-                other => return err(line, format!("claim: unexpected entry {:?}", other)),
+                other => return err(line, format!("claim: unexpected entry {}", other.written())),
             }
         }
         if decl.coverage == "deviates" {
@@ -1607,9 +1790,9 @@ impl P {
                 return err(
                     line,
                     format!(
-                        "question: expected the {} name, found {:?}",
+                        "question: expected the {} name, found {}",
                         if oneof { "group" } else { "param" },
-                        other
+                        other.written()
                     ),
                 );
             }
@@ -1684,8 +1867,8 @@ impl P {
                             }
                             other => {
                                 return err(l, format!(
-                                    "question option {}: unexpected entry {:?} (only label and why)",
-                                    param, other));
+                                    "question option {}: unexpected entry {} (only label and why)",
+                                    param, other.written()));
                             }
                         }
                     }
@@ -1702,9 +1885,9 @@ impl P {
                 }
                 other => {
                     return err(line, format!(
-                        "question {}: unexpected entry {:?} — the keys are prompt, why, reversal, \
+                        "question {}: unexpected entry {} — the keys are prompt, why, reversal, \
                          blast, recommend, ask_when{}",
-                        subject, other,
+                        subject, other.written(),
                         if oneof { ", required and `option <param> { … }`" } else { " and empty" }));
                 }
             }
@@ -1772,7 +1955,7 @@ impl P {
     fn action_stmt(&mut self, line: usize) -> Result<ActionDecl, SatzError> {
         let name = match self.next() {
             Some(Tok::Str(parts)) => lit_str(&parts, line, "action: the name")?,
-            other => return err(line, format!("action: expected a quoted name, found {:?}", other)),
+            other => return err(line, format!("action: expected a quoted name, found {}", other.written())),
         };
         if name.is_empty() {
             return err(line, "action: the name is empty (it is how `run-actions --only` selects it)");
@@ -1794,7 +1977,7 @@ impl P {
                 match it {
                     Value::Str(parts) => out.push(parts),
                     other => {
-                        return err(line, format!("action {}: expected strings, found {:?}", what, other))
+                        return err(line, format!("action {}: expected strings, found {}", what, other.written()))
                     }
                 }
             }
@@ -1822,8 +2005,8 @@ impl P {
                     return err(
                         line,
                         format!(
-                            "action: unexpected entry {:?} (keys are reason, run, args, execute_args, phase)",
-                            other
+                            "action: unexpected entry {} (keys are reason, run, args, execute_args, phase)",
+                            other.written()
                         ),
                     )
                 }
@@ -1849,7 +2032,7 @@ impl P {
     fn notice_stmt(&mut self, line: usize) -> Result<NoticeDecl, SatzError> {
         let param = match self.next() {
             Some(Tok::Ident(id)) => id,
-            other => return err(line, format!("notice: expected the param that acknowledges it, found {:?}", other)),
+            other => return err(line, format!("notice: expected the param that acknowledges it, found {}", other.written())),
         };
         self.expect(Tok::LBrace, "'{' after the notice's param")?;
         let body = self.entries()?;
@@ -1883,8 +2066,8 @@ impl P {
                     return err(
                         line,
                         format!(
-                            "notice {}: unexpected entry {:?} — the keys are text, run and severity = error | warning | info",
-                            param, other
+                            "notice {}: unexpected entry {} — the keys are text, run and severity = error | warning | info",
+                            param, other.written()
                         ),
                     )
                 }
@@ -1904,7 +2087,7 @@ impl P {
     fn request_stmt(&mut self, line: usize) -> Result<RequestDecl, SatzError> {
         let param = match self.next() {
             Some(Tok::Ident(p)) if !p.contains('.') => p,
-            other => return err(line, format!("entries: expected the list param a project adds to, found {:?}", other)),
+            other => return err(line, format!("entries: expected the list param a project adds to, found {}", other.written())),
         };
         self.expect(Tok::LBrace, "'{' after the list param")?;
         let body = self.entries()?;
@@ -1924,7 +2107,7 @@ impl P {
                     for it in items {
                         match it {
                             Value::Str(parts) => out.push(lit_str(&parts, l, "entries: a field")?),
-                            other => return err(l, format!("entries {}: fields lists field names as strings, found {:?}", param, other)),
+                            other => return err(l, format!("entries {}: fields lists field names as strings, found {}", param, other.written())),
                         }
                     }
                     fields = Some(out);
@@ -1942,7 +2125,7 @@ impl P {
                                 }
                                 patterns.push((f, re));
                             }
-                            other => return err(l, format!("entries {}: patterns maps a field to a regular expression, `<field> = \"<regex>\"`, found {:?}", param, other)),
+                            other => return err(l, format!("entries {}: patterns maps a field to a regular expression, `<field> = \"<regex>\"`, found {}", param, other.written())),
                         }
                     }
                 }
@@ -1955,7 +2138,7 @@ impl P {
                                 }
                                 defaults.push((f, value, dl));
                             }
-                            other => return err(l, format!("entries {}: defaults maps a field to the value an entry without it takes, `<field> = <value>`, found {:?}", param, other)),
+                            other => return err(l, format!("entries {}: defaults maps a field to the value an entry without it takes, `<field> = <value>`, found {}", param, other.written())),
                         }
                     }
                 }
@@ -1963,8 +2146,8 @@ impl P {
                     return err(
                         line,
                         format!(
-                            "entries {}: unexpected entry {:?} — the keys are key = \"<field>\", fields = [\"<field>\", …], patterns = {{ <field> = \"<regex>\" }}, defaults = {{ <field> = <value> }} and description = \"…\"",
-                            param, other
+                            "entries {}: unexpected entry {} — the keys are key = \"<field>\", fields = [\"<field>\", …], patterns = {{ <field> = \"<regex>\" }}, defaults = {{ <field> = <value> }} and description = \"…\"",
+                            param, other.written()
                         ),
                     )
                 }
@@ -2005,7 +2188,7 @@ impl P {
     fn offers_stmt(&mut self, line: usize) -> Result<OffersDecl, SatzError> {
         let path = match self.next() {
             Some(Tok::Str(parts)) => lit_str(&parts, line, "offers: the pack path")?,
-            other => return err(line, format!("offers: expected the pack's path as a quoted string, found {:?}", other)),
+            other => return err(line, format!("offers: expected the pack's path as a quoted string, found {}", other.written())),
         };
         if !path.ends_with(".satz") {
             return err(line, format!("offers \"{}\": the path names a pack, a `.satz` file", path));
@@ -2028,7 +2211,7 @@ impl P {
                 match it {
                     Value::Str(parts) => out.push(lit_str(&parts, l, key)?),
                     other => {
-                        return err(l, format!("offers \"{}\": {} lists pack paths as strings, found {:?}", path, key, other))
+                        return err(l, format!("offers \"{}\": {} lists pack paths as strings, found {}", path, key, other.written()))
                     }
                 }
             }
@@ -2068,9 +2251,9 @@ impl P {
                     return err(
                         line,
                         format!(
-                            "offers \"{}\": unexpected entry {:?} — the keys are when = PARAM, phase, block, \
+                            "offers \"{}\": unexpected entry {} — the keys are when = PARAM, phase, block, \
                              by_hand and requires / excludes = [\"<pack path>\", …]",
-                            o.path, other
+                            o.path, other.written()
                         ),
                     )
                 }
@@ -2088,7 +2271,7 @@ impl P {
     fn export_stmt(&mut self, line: usize) -> Result<ExportDecl, SatzError> {
         let name = match self.next() {
             Some(Tok::Str(parts)) => lit_str(&parts, line, "export: the name")?,
-            other => return err(line, format!("export: expected a quoted name, found {:?}", other)),
+            other => return err(line, format!("export: expected a quoted name, found {}", other.written())),
         };
         if !valid_export_name(&name) {
             return err(
@@ -2123,7 +2306,7 @@ impl P {
                         self.next();
                         let target = match self.next() {
                             Some(Tok::Ident(a)) => a,
-                            other => return err(line, format!("export \"{}\" = all {} under: expected the folder or project it stands under, `google_folder.<label>`, found {:?}", name, t, other)),
+                            other => return err(line, format!("export \"{}\" = all {} under: expected the folder or project it stands under, `google_folder.<label>`, found {}", name, t, other.written())),
                         };
                         let shape = match target.split_once('.') {
                             Some((ty, label)) => matches!(ty, "google_folder" | "google_project") && !label.is_empty() && !label.contains('.'),
@@ -2157,7 +2340,7 @@ impl P {
                     }
                     match self.next() {
                         Some(Tok::Str(parts)) => description = Some(lit_str(&parts, line, "export … description")?),
-                        other => return err(line, format!("export \"{}\" description: expected a quoted text, found {:?}", name, other)),
+                        other => return err(line, format!("export \"{}\" description: expected a quoted text, found {}", name, other.written())),
                     }
                 }
                 Some(Tok::Ident(d)) if d == "attach" => {
@@ -2195,7 +2378,7 @@ impl P {
                     }
                     types.push(t);
                 }
-                other => return err(line, format!("export \"{}\" attach: expected a quoted resource type, found {:?}", export, other)),
+                other => return err(line, format!("export \"{}\" attach: expected a quoted resource type, found {}", export, other.written())),
             }
         }
         if types.is_empty() {
@@ -2210,7 +2393,7 @@ impl P {
     fn interface_stmt(&mut self, line: usize, each: Option<(&str, &str, usize)>) -> Result<InterfaceDecl, SatzError> {
         let parts = match self.next() {
             Some(Tok::Str(parts)) => parts,
-            other => return err(line, format!("interface: expected a quoted name, found {:?}", other)),
+            other => return err(line, format!("interface: expected a quoted name, found {}", other.written())),
         };
         let (name, each) = match each {
             None => (lit_str(&parts, line, "interface: the name")?, None),
@@ -2291,7 +2474,7 @@ impl P {
                 other => {
                     return err(
                         at,
-                        format!("interface \"{}\": holds `export` statements and `use interface` lines only, found {:?}", name, other),
+                        format!("interface \"{}\": holds `export` statements and `use interface` lines only, found {}", name, other.written()),
                     )
                 }
             }
@@ -2308,8 +2491,8 @@ impl P {
                 return err(
                     line,
                     format!(
-                        "interface \"{}\": a `use` here brings in another interface — `use interface \"<name>\"`; a pack is used at the top level of a file, found {:?}",
-                        within, other
+                        "interface \"{}\": a `use` here brings in another interface — `use interface \"<name>\"`; a pack is used at the top level of a file, found {}",
+                        within, other.written()
                     ),
                 )
             }
@@ -2341,10 +2524,10 @@ impl P {
                         }
                         names.push(n);
                     }
-                    other => return err(line, format!("use interface [ … ]: expected a quoted interface name, found {:?}", other)),
+                    other => return err(line, format!("use interface [ … ]: expected a quoted interface name, found {}", other.written())),
                 }
             },
-            other => return err(line, format!("use interface: expected a quoted interface name or a list of them, found {:?}", other)),
+            other => return err(line, format!("use interface: expected a quoted interface name or a list of them, found {}", other.written())),
         }
         if names.is_empty() {
             return err(line, "use interface []: names no interface");
@@ -2354,7 +2537,7 @@ impl P {
                 self.next();
                 match self.next() {
                     Some(Tok::Ident(p)) => Some(p),
-                    other => return err(line, format!("use interface … when: expected param name, found {:?}", other)),
+                    other => return err(line, format!("use interface … when: expected param name, found {}", other.written())),
                 }
             }
             _ => None,
@@ -2368,7 +2551,7 @@ impl P {
                 [StrPart::Lit(p)] => p.clone(),
                 _ => return err(line, "use: path must be a plain string (no interpolation)"),
             },
-            other => return err(line, format!("use: expected a path string, found {:?}", other)),
+            other => return err(line, format!("use: expected a path string, found {}", other.written())),
         };
         let mut as_key = None;
         let mut named = None;
@@ -2382,7 +2565,7 @@ impl P {
                     }
                     match self.next() {
                         Some(Tok::Ident(n)) => named = Some(n),
-                        other => return err(line, format!("use ... named: expected the name of the use, found {:?}", other)),
+                        other => return err(line, format!("use ... named: expected the name of the use, found {}", other.written())),
                     }
                 }
                 Some(Tok::Ident(id)) if id == "as" => {
@@ -2392,7 +2575,7 @@ impl P {
                     }
                     match self.next() {
                         Some(Tok::Ident(k)) => as_key = Some(k),
-                        other => return err(line, format!("use ... as: expected identifier, found {:?}", other)),
+                        other => return err(line, format!("use ... as: expected identifier, found {}", other.written())),
                     }
                 }
                 Some(Tok::Ident(id)) if id == "when" => {
@@ -2402,7 +2585,7 @@ impl P {
                     }
                     match self.next() {
                         Some(Tok::Ident(p)) => when = Some(p),
-                        other => return err(line, format!("use ... when: expected param name, found {:?}", other)),
+                        other => return err(line, format!("use ... when: expected param name, found {}", other.written())),
                     }
                 }
                 _ => break,
@@ -2519,35 +2702,73 @@ fn statement_in_a_block(keyword: &str) -> String {
 pub const STATEMENT_KEYWORDS: &[&str] =
     &["action", "claim", "entries", "estate", "export", "hcl", "inputs", "interface", "locals", "notice", "offers", "pack", "params", "private", "question", "suppress", "use"];
 
-/// A statement renamed before 1.0, and its name now: refused by name wherever it stands at
-/// the top of a file.
-const RENAMED_STATEMENT: (&str, &str) = ("request", "entries");
+/// Whether the bare `word`, written as a key, is read as that key — at the top level of a
+/// file or inside a block, opening a `{ … }` block or carrying a value. `use = "batch"`
+/// inside a body is a `use` statement and `hcl { … }` is raw HCL anywhere; the same words
+/// in quotes are keys. The printer asks before it writes a key bare.
+///
+/// Only a statement keyword can be read as anything else, and for those the answer is the
+/// parser's own: the word is parsed where it would stand.
+pub fn bare_word_is_a_key(word: &str, top_level: bool, block: bool) -> bool {
+    if !STATEMENT_KEYWORDS.contains(&word) {
+        return true;
+    }
+    let entry = if block { format!("{} {{\n}}\n", word) } else { format!("{} = 1\n", word) };
+    let src = if top_level { entry } else { format!("probe {{\n{}}}\n", entry) };
+    let Ok(file) = parse(&src) else { return false };
+    let items = match (top_level, file.items.as_slice()) {
+        (true, items) => items,
+        (false, [Entry::Map { body, .. }]) => body.as_slice(),
+        (false, _) => return false,
+    };
+    matches!(items, [Entry::Attr { key: Key::Ident(k), .. } | Entry::Map { key: Key::Ident(k), name: None, .. }] if k == word)
+}
 
-/// The comment lines directly above `line` (1-based), markers stripped and joined with a
-/// space — an input's description. `None` when the line above is no comment.
-fn comment_above(src: &str, line: usize) -> Option<String> {
-    let lines: Vec<&str> = src.lines().collect();
-    let mut texts = Vec::new();
-    let mut i = line.checked_sub(2)?;
-    loop {
-        let t = lines.get(i)?.trim();
-        let Some(text) = t.strip_prefix("//").or_else(|| t.strip_prefix('#')) else { break };
-        texts.push(text.trim().to_string());
-        if i == 0 {
-            break;
+/// The description written above a token, by the token's index among the significant ones.
+type Descriptions = std::collections::HashMap<usize, String>;
+
+/// The significant tokens of a file as the parser reads them, and for each token that
+/// has one, the description written above it: the line comments (`//` or `#`) that stand
+/// each on a line of its own and end on the line before the token, markers stripped and
+/// joined with a space.
+///
+/// It is read from the token stream, never from line numbers: a comment belongs to the
+/// token that follows it after one line end, whatever else shares that token's line. The
+/// formatter keeps every line end the author wrote and adds one only before a token that
+/// follows `{` or `[` on the same line — a token no comment can precede that way — so a
+/// description is the same before and after `satz fmt`.
+fn significant_with_descriptions(src: &str) -> Result<(Vec<(Tok, usize)>, Descriptions), SatzError> {
+    let all = lex_spanned(src, true)?;
+    let mut toks = Vec::new();
+    let mut descriptions = std::collections::HashMap::new();
+    for (k, t) in all.iter().enumerate() {
+        if matches!(t.tok, Tok::Comment(_) | Tok::Newline) {
+            continue;
         }
-        i -= 1;
+        let mut texts = Vec::new();
+        let mut at = k;
+        // … <line end or start of file> <line comment> <line end> <this token>
+        while at >= 2 && all[at - 1].tok == Tok::Newline {
+            let Tok::Comment(c) = &all[at - 2].tok else { break };
+            let Some(text) = c.strip_prefix("//").or_else(|| c.strip_prefix('#')) else { break };
+            if at >= 3 && all[at - 3].tok != Tok::Newline {
+                break; // a comment that ends another entry's line describes that entry
+            }
+            texts.push(text.trim().to_string());
+            at -= 2;
+        }
+        if !texts.is_empty() {
+            texts.reverse();
+            descriptions.insert(toks.len(), texts.join(" "));
+        }
+        toks.push((t.tok.clone(), t.line));
     }
-    if texts.is_empty() {
-        return None;
-    }
-    texts.reverse();
-    Some(texts.join(" "))
+    Ok((toks, descriptions))
 }
 
 pub fn parse(src: &str) -> Result<File, SatzError> {
     let src = lf(src);
-    let toks = lex(&src)?;
+    let (toks, descriptions) = significant_with_descriptions(&src)?;
     let mut p = P { toks, i: 0, depth: 0 };
     let mut file = File::default();
     loop {
@@ -2567,7 +2788,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                         file.estate = Some(name);
                         file.is_pack = is_pack;
                     }
-                    other => return err(line, format!("estate: expected a name, found {:?}", other)),
+                    other => return err(line, format!("estate: expected a name, found {}", other.written())),
                 }
                 if matches!(p.peek(), Some(Tok::Ident(m)) if m == "version") {
                     p.next();
@@ -2576,7 +2797,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                             [StrPart::Lit(v)] => file.version = Some(v.clone()),
                             _ => return err(line, "version: plain string required"),
                         },
-                        other => return err(line, format!("version: expected string, found {:?}", other)),
+                        other => return err(line, format!("version: expected string, found {}", other.written())),
                     }
                 }
                 // `multiple`: the pack may be used several times, each a named use
@@ -2635,7 +2856,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                             }
                             file.params.push((name, v, line));
                         }
-                        other => return err(line, format!("params: expected name or '}}', found {:?}", other)),
+                        other => return err(line, format!("params: expected name or '}}', found {}", other.written())),
                     }
                 }
             }
@@ -2650,6 +2871,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                             break;
                         }
                         Some(Tok::Ident(_)) => {
+                            let description = descriptions.get(&p.i).cloned();
                             let name = match p.next().unwrap() {
                                 Tok::Ident(n) => n,
                                 _ => unreachable!(),
@@ -2679,9 +2901,9 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                             if let Some((_, _, first)) = file.params.iter().find(|(n, _, _)| n == &name) {
                                 return err(line, format!("inputs: `{}` is also a param (line {}) — a name is one or the other; delete the one that is not meant", name, first));
                             }
-                            file.inputs.push(InputDecl { name, value: v, line, description: comment_above(&src, line) });
+                            file.inputs.push(InputDecl { name, value: v, line, description });
                         }
-                        other => return err(line, format!("inputs: expected name or '}}', found {:?}", other)),
+                        other => return err(line, format!("inputs: expected name or '}}', found {}", other.written())),
                     }
                 }
             }
@@ -2713,7 +2935,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                             }
                             file.locals.push((name, v, line));
                         }
-                        other => return err(line, format!("locals: expected name or '}}', found {:?}", other)),
+                        other => return err(line, format!("locals: expected name or '}}', found {}", other.written())),
                     }
                 }
             }
@@ -2814,7 +3036,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                         return err(line, format!("a second `interface` header (\"{}\") — the file is already interface \"{}\"", name, first.name));
                     }
                     if p.line() == line && p.peek().is_some() {
-                        return err(line, format!("interface header: the header is `interface \"<name>\"` alone on its line, found {:?} after it", p.peek().unwrap()));
+                        return err(line, format!("interface header: the header is `interface \"<name>\"` alone on its line, found {} after it", p.peek().written()));
                     }
                     file.interface_file = Some(InterfaceFile { name, line, ..InterfaceFile::default() });
                     continue;
@@ -2837,7 +3059,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                 p.next();
                 let address = match p.next() {
                     Some(Tok::Ident(a)) => a,
-                    other => return err(line, format!("private: expected `<resource type>.<label>`, found {:?}", other)),
+                    other => return err(line, format!("private: expected `<resource type>.<label>`, found {}", other.written())),
                 };
                 let shape = match address.split_once('.') {
                     Some((ty, label)) => ty.starts_with("google_") && !label.is_empty() && !label.contains('.'),
@@ -2859,33 +3081,22 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                 }
                 file.requests.push(r);
             }
-            // The statement's name before 1.0. Refused by name rather than read as a
-            // resource map called `request`, which would fail far from the cause.
-            Some(Tok::Ident(id)) if id.as_str() == RENAMED_STATEMENT.0 && matches!(p.toks.get(p.i + 1), Some((Tok::Ident(_), _))) => {
-                return err(
-                    line,
-                    format!(
-                        "`{}` was renamed to `{}` — the statement that declares what one entry of a list param looks like is `{} <list param> {{ … }}`, with the same body. Change the word on this line; `satz get-presets --force` refreshes the presets that still write it",
-                        RENAMED_STATEMENT.0, RENAMED_STATEMENT.1, RENAMED_STATEMENT.1
-                    ),
-                );
-            }
             Some(Tok::Ident(id)) if id == "suppress" => {
                 p.next();
                 let tf_type = match p.next() {
                     Some(Tok::Ident(t)) => t,
-                    other => return err(line, format!("suppress: expected a resource type, found {:?}", other)),
+                    other => return err(line, format!("suppress: expected a resource type, found {}", other.written())),
                 };
                 let label = match p.next() {
                     Some(Tok::Str(parts)) => parts,
-                    other => return err(line, format!("suppress: expected a quoted name, found {:?}", other)),
+                    other => return err(line, format!("suppress: expected a quoted name, found {}", other.written())),
                 };
                 let role = match p.peek() {
                     Some(Tok::Ident(r)) if r == "role" => {
                         p.next();
                         match p.next() {
                             Some(Tok::Str(parts)) => Some(parts),
-                            other => return err(line, format!("suppress … role: expected a quoted role, found {:?}", other)),
+                            other => return err(line, format!("suppress … role: expected a quoted role, found {}", other.written())),
                         }
                     }
                     _ => None,
@@ -2926,7 +3137,7 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                                 p.next();
                                 let field = match p.next() {
                                     Some(Tok::Ident(f)) if !f.contains('.') => f,
-                                    other => return err(line, format!("each {} by: expected the field of each entry that names its interface, found {:?}", list, other)),
+                                    other => return err(line, format!("each {} by: expected the field of each entry that names its interface, found {}", list, other.written())),
                                 };
                                 p.expect(Tok::LBrace, "'{' after `each <list> by <field>`")?;
                                 let mut written = 0;
@@ -2951,8 +3162,8 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                                             return err(
                                                 at,
                                                 format!(
-                                                    "`each {} by {}` at the top level of a file holds `interface` blocks, one per entry — found {:?}; a resource's `each` stands inside its type map, `google_x {{ each … }}`",
-                                                    list, field, other
+                                                    "`each {} by {}` at the top level of a file holds `interface` blocks, one per entry — found {}; a resource's `each` stands inside its type map, `google_x {{ each … }}`",
+                                                    list, field, other.written()
                                                 ),
                                             )
                                         }
@@ -2968,10 +3179,10 @@ pub fn parse(src: &str) -> Result<File, SatzError> {
                         let body = p.entries()?;
                         file.items.push(Entry::Map { key, name: Some(name), body, line });
                     }
-                    other => return err(line, format!("top-level: expected '{{', '=' or name after key, found {:?}", other)),
+                    other => return err(line, format!("top-level: expected '{{', '=' or name after key, found {}", other.written())),
                 }
             }
-            Some(other) => return err(line, format!("unexpected {:?} at top level", other)),
+            Some(other) => return err(line, format!("unexpected {} at top level", other.written())),
         }
         // ---- end of the statement dispatch ------------------------------------------
     }
@@ -3716,6 +3927,13 @@ pub fn canonical_parts(file: &File) -> Canonical {
     }
     if let Some(i) = &file.interface_file {
         body.push_str(&canonical_interface_file(i));
+    }
+    // An input's description is written — it is the variable's `description` — so it is
+    // part of what the file writes, and the formatter's proof holds it still.
+    for i in &file.inputs {
+        if let Some(d) = &i.description {
+            body.push_str(&format!("input-description({}|{})\n", i.name, d));
+        }
     }
     for e in &file.items {
         canon_entry(e, &mut body);
@@ -5123,11 +5341,177 @@ mod review_2026_08_29_tests {
         assert_ne!(a, b);
     }
 
-    /// The statement's name before 1.0 is refused by name, at its line, naming `entries`.
+}
+
+/// What the lexer and the parser say and read at the edges: an input's description, the
+/// strings of an `hcl { … }` body, a number's end, a byte-order mark, and a message that
+/// names what was found as the author wrote it.
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+
+    fn descriptions(src: &str) -> Vec<(String, Option<String>)> {
+        parse(src).unwrap().inputs.into_iter().map(|i| (i.name, i.description)).collect()
+    }
+
     #[test]
-    fn the_request_statement_is_refused_and_names_entries() {
-        let e = parse("pack p\nparams { s = [] }\nrequest s {\n  key = \"a\"\n  fields = [\"a\"]\n}\n").unwrap_err();
+    fn an_input_s_description_is_the_line_comments_that_end_on_the_line_before_it() {
+        let d = descriptions("estate e\ninputs {\n  // the workload\n  # served\n  workload = \"shop\"\n  stage = \"dev\" // trailing\n  plain = 1\n\n  // apart\n\n  far = 2\n  /* block */\n  blocked = 3\n}\n");
+        assert_eq!(
+            d,
+            vec![
+                ("workload".to_string(), Some("the workload served".to_string())),
+                ("stage".to_string(), None),
+                ("plain".to_string(), None),
+                ("far".to_string(), None),
+                ("blocked".to_string(), None),
+            ]
+        );
+    }
+
+    /// The comment belongs to the token after it, not to the line under it: the same
+    /// tokens in another layout carry the same descriptions.
+    #[test]
+    fn an_input_s_description_does_not_depend_on_what_shares_its_line() {
+        // the comment stands before `inputs`, so it describes no input — wherever the
+        // first input is written
+        for src in [
+            "estate e\n// the workload served\ninputs { workload = \"shop\"\n}\n",
+            "estate e\n// the workload served\ninputs {\n  workload = \"shop\"\n}\n",
+            "estate e\n// the workload served\ninputs\n{\nworkload\n=\n\"shop\" }\n",
+        ] {
+            assert_eq!(descriptions(src), vec![("workload".to_string(), None)], "{}", src);
+        }
+        // and one before the input describes it, whatever follows the name
+        for src in [
+            "estate e\ninputs {\n// the workload served\nworkload = \"shop\" }\n",
+            "estate e\ninputs {\n    // the workload served\n  workload\n  = \"shop\"\n}\n",
+        ] {
+            assert_eq!(descriptions(src), vec![("workload".to_string(), Some("the workload served".to_string()))], "{}", src);
+        }
+        // the description is part of what the file writes
+        let with = parse("estate e\ninputs {\n  // d\n  a = 1\n}\n").unwrap();
+        let without = parse("estate e\ninputs {\n  a = 1\n}\n").unwrap();
+        assert_ne!(canonical(&with), canonical(&without));
+    }
+
+    fn hcl_body(src: &str) -> String {
+        let f = parse(src).unwrap_or_else(|e| panic!("{}\n{}", e, src));
+        assert_eq!(f.hcl_blocks.len(), 1, "{}", src);
+        assert!(f.items.is_empty(), "nothing but the block: {:?}", f.items);
+        f.hcl_blocks[0].body.clone()
+    }
+
+    #[test]
+    fn a_brace_inside_an_hcl_string_or_its_template_sequence_does_not_count() {
+        for inner in [
+            r#"a = "${replace("x", "}", "")}""#,
+            r#"a = "${replace("x", "{", "")}""#,
+            r#"a = "}" "#,
+            r#"a = "$${not} %%{not} }" "#,
+            r#"a = "%{ if x == "}" }yes%{ endif }""#,
+            r#"a = "${ { k = "}" }["k"] }""#,
+            r#"a = "${"${"}"}"}""#,
+            r#"a = "\"}" "#,
+        ] {
+            let src = format!("estate e\nhcl trust \"reviewed\" {{\n  locals {{\n    {}\n  }}\n}}\n", inner);
+            assert!(hcl_body(&src).contains(inner), "{}", inner);
+        }
+        // a heredoc is verbatim to its closing tag, braces and quotes included
+        let src = "estate e\nhcl {\n  locals {\n    a = <<-EOT\n      } \" ${x\n    EOT\n  }\n}\n";
+        assert!(hcl_body(src).contains("} \" ${x"));
+        // the line after the block is still counted right
+        let f = parse("estate e\nhcl {\n  a = \"${f(\"}\")}\"\n}\nparams {\n  p = 1\n}\n").unwrap();
+        assert_eq!(f.params[0].2, 6);
+    }
+
+    #[test]
+    fn an_hcl_string_that_does_not_end_is_named_at_its_line() {
+        let e = parse("estate e\nhcl {\n  a = \"${f(\n").unwrap_err();
         assert_eq!(e.line, 3, "{}", e.msg);
-        assert!(e.msg.contains("`request` was renamed to `entries`") && e.msg.contains("entries <list param>"), "{}", e.msg);
+        assert!(e.msg.contains("unterminated template sequence in a string inside an hcl block"), "{}", e.msg);
+        let e = parse("estate e\nhcl {\n  a = \"x\n}\n").unwrap_err();
+        assert_eq!((e.line, e.msg.as_str()), (3, "unterminated string inside an hcl block"));
+    }
+
+    #[test]
+    fn a_number_ends_where_a_word_cannot_go_on() {
+        for (src, shown) in [("p = [1e5]", "1e5"), ("p = 10m", "10m"), ("p = 1_000", "1_000"), ("p = -2x.y", "-2x.y"), ("p = 1.5e3", "1.5e3"), ("p = 0x1F", "0x1F")] {
+            let e = parse(&format!("estate e\nparams {{\n  {}\n}}\n", src)).unwrap_err();
+            assert_eq!(e.line, 3, "{}", src);
+            assert!(e.msg.starts_with(&format!("malformed number `{}` — a number is digits with at most one `.` and a leading `-`", shown)), "{}: {}", src, e.msg);
+        }
+        // a param named `e5` after a number is two items only where something separates them
+        let f = parse("estate e\nparams {\n  e5 = 2\n  p = [1 e5, 1.5, -1]\n}\n").unwrap();
+        assert_eq!(f.params[1].1, Value::List(vec![Value::Num("1".into()), Value::Ref("e5".into()), Value::Num("1.5".into()), Value::Num("-1".into())]));
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_read_past_at_the_start_and_named_anywhere_else() {
+        let plain = "estate e\nparams {\n  p = 1\n}\n";
+        let marked = format!("\u{feff}{}", plain);
+        assert_eq!(canonical(&parse(&marked).unwrap()), canonical(&parse(plain).unwrap()));
+        // the formatter writes the file without it, once
+        assert_eq!(crate::fmt::format(&marked).unwrap(), plain);
+        assert!(!crate::fmt::is_formatted(&marked).unwrap());
+        let e = parse("estate e\n\u{feff}params {\n}\n").unwrap_err();
+        assert_eq!(e.line, 2);
+        assert!(e.msg.starts_with("a byte-order mark (U+FEFF) inside the file"), "{}", e.msg);
+        let e = parse("estate e\n\u{0}\n").unwrap_err();
+        assert_eq!(e.msg, "unexpected character U+0000");
+    }
+
+    /// A message names what stands there the way the author wrote it. None carries Rust's
+    /// debug form of a token.
+    #[test]
+    fn a_message_says_the_token_as_it_is_written() {
+        for (src, line, msg) in [
+            ("estate e\ngoogle_folder {\n  f {\n    display_name == \"x\"\n  }\n}\n", 4, "expected a value, found `=`"),
+            ("estate e\ngoogle_folder {\n  f {\n    display_name =\n  }\n}\n", 5, "expected a value, found `}`"),
+            ("estate e\nparams {\n  p =", 3, "expected a value, found the end of the file"),
+            ("estate e\n}\n", 2, "unexpected `}` at top level"),
+            ("estate e\ngoogle_folder {\n  ]\n}\n", 3, "unexpected `]` in block"),
+            ("estate e\nuse google_folder\n", 2, "use: expected a path string, found `google_folder`"),
+            ("estate e\nuse \"a.satz\" when \"b\"\n", 2, "use ... when: expected param name, found `\"b\"`"),
+            ("estate e\ngoogle_folder {\n  labels = { use = \"batch\" }\n}\n", 3, "use: expected a path string, found `=`"),
+            ("estate e\nparams {\n  p = \"a\\tb\"\n}\n", 3, "unknown escape `\\t` — a string reads `\\n`, `\\\"` and `\\\\`; write a backslash as `\\\\`"),
+            ("estate e\nparams {\n  = 1\n}\n", 3, "params: expected name or '}', found `=`"),
+            ("estate e\nparams p\n", 2, "expected '{' after params but found `p`"),
+            ("estate e\nsuppress 5 \"x\"\n", 2, "suppress: expected a resource type, found `5`"),
+            ("estate e\nexport 5\n", 2, "export: expected a quoted name, found `5`"),
+        ] {
+            let e = parse(src).unwrap_err();
+            assert_eq!((e.line, e.msg.as_str()), (line, msg), "{}", src);
+        }
+        let e = parse("pack p\nparams { n = false }\nnotice n {\n  text = \"t\"\n  bogus { x = 1 }\n}\n").unwrap_err();
+        assert!(e.msg.starts_with("notice n: unexpected entry `bogus { … }` — the keys are"), "{}", e.msg);
+        let e = parse("pack p\nparams { n = false }\nnotice n {\n  text = \"t\"\n  bogus = [1]\n}\n").unwrap_err();
+        assert!(e.msg.starts_with("notice n: unexpected entry `bogus = [ … ]` — the keys are"), "{}", e.msg);
+    }
+
+    /// No error text is composed from a debug form: the source of this file and of the
+    /// pipeline holds no `{:?}` outside the tests.
+    #[test]
+    fn no_message_is_composed_from_a_debug_form() {
+        for (name, src) in [("satz.rs", include_str!("satz.rs")), ("pipeline.rs", include_str!("pipeline.rs"))] {
+            let marker = concat!("#[cfg(", "test)]");
+            let code = src.split(marker).next().unwrap();
+            let debug = concat!("{", ":?}");
+            let hits: Vec<usize> = code.lines().enumerate().filter(|(_, l)| l.contains(debug) && (l.contains("err(") || l.contains("format!"))).map(|(n, _)| n + 1).collect();
+            assert!(hits.is_empty(), "{}: a message written with a debug form at line(s) {:?}", name, hits);
+        }
+    }
+
+    /// The printer asks this before it writes a key bare.
+    #[test]
+    fn a_statement_keyword_is_a_key_only_where_the_parser_reads_it_as_one() {
+        assert!(bare_word_is_a_key("labels", false, false) && bare_word_is_a_key("each", false, true));
+        assert!(!bare_word_is_a_key("use", false, false), "`use = …` in a body is a use statement");
+        assert!(!bare_word_is_a_key("hcl", false, true), "`hcl {{ … }}` is raw HCL anywhere");
+        assert!(bare_word_is_a_key("action", false, false), "`action = \"allow\"` is a firewall rule's argument");
+        for kw in ["params", "inputs", "locals"] {
+            assert!(!bare_word_is_a_key(kw, true, true), "`{} {{ … }}` at the top level is the statement", kw);
+        }
+        assert!(!bare_word_is_a_key("use", true, false) && !bare_word_is_a_key("estate", true, false));
     }
 }
