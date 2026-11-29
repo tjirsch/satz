@@ -202,9 +202,6 @@ fn absorb(file: &File, file_name: &str, env: &mut Env) -> Result<Vec<String>, Pi
         if satz::contribution_target(name).is_some() {
             continue;
         }
-        if let Some(e) = renamed_param(name, file_name, *line) {
-            return Err(e);
-        }
         let site = format!("{} (line {})", file_name, line);
         match (env.get(name).and_then(no_value_of), v) {
             (Some((param, mut declared, asked)), Value::None) => {
@@ -229,9 +226,6 @@ fn absorb(file: &File, file_name: &str, env: &mut Env) -> Result<Vec<String>, Pi
             Value::Ref(r) if env.get(r).is_some_and(is_no_value) => env[r].clone(),
             v => resolve_value(v, env, file_name, *line)?,
         };
-        if let Some(msg) = renamed_field_in(name, &resolved) {
-            return perr(file_name, *line, msg);
-        }
         env.insert(name.clone(), resolved);
     }
     for (name, v, _) in &file.params {
@@ -260,10 +254,10 @@ fn resolve_str(parts: &[StrPart], env: &Env, file: &str, line: usize) -> Result<
                         out.push_str(e);
                         out.push('}');
                     }
-                    other => return perr(file, line, format!("param '{}' is not a scalar ({:?}) — cannot interpolate", name, other)),
+                    other => return perr(file, line, format!("param '{}' is not a scalar ({}) — cannot interpolate", name, found_value(other))),
                 },
                 Some(v) => {
-                    return perr(file, line, format!("param '{}' is not a scalar ({:?}) — cannot interpolate", name, v))
+                    return perr(file, line, format!("param '{}' is not a scalar ({}) — cannot interpolate", name, found_value(v)))
                 }
                 None if name.starts_with("each.") => {
                     return perr(file, line, format!("`{{{}}}` reads a field of the entry an `each` expands, and stands inside its body", name))
@@ -278,8 +272,11 @@ fn resolve_str(parts: &[StrPart], env: &Env, file: &str, line: usize) -> Result<
 fn resolve_value(v: &Value, env: &Env, file: &str, line: usize) -> Result<serde_yaml::Value, PipelineError> {
     Ok(match v {
         Value::Str(parts) => serde_yaml::Value::String(resolve_str(parts, env, file, line)?),
-        Value::Num(n) => serde_yaml::from_str(n)
-            .map_err(|e| PipelineError { file: file.to_string(), line, msg: format!("bad number '{}': {}", n, e) })?,
+        Value::Num(n) => serde_yaml::from_str(n).map_err(|_| PipelineError {
+            file: file.to_string(),
+            line,
+            msg: format!("number `{}` is outside what satz reads — an integer from {} to {}, or a decimal; an id that long is text: write it in quotes", n, i64::MIN, u64::MAX),
+        })?,
         Value::Bool(b) => serde_yaml::Value::Bool(*b),
         Value::Ref(name) => match env.get(name) {
             Some(v) if read_no_value(v, file, line)? => serde_yaml::Value::String(String::new()),
@@ -410,12 +407,6 @@ pub fn check_request_entries(r: &satz::RequestDecl, entries: &[serde_yaml::Value
             Some(other) => return Err(format!("entries {}: entry {} has `{}` = {} — the key is a string or a number", r.param, n + 1, r.key, yaml_text(other))),
             None => return Err(format!("entries {}: entry {} has no `{}`, the field that names an entry", r.param, n + 1, r.key)),
         };
-        if let Some((_, from, to)) = RENAMED_FIELDS.iter().find(|(list, from, _)| *list == r.param && fields.contains_key(*from)) {
-            return Err(format!(
-                "entries {}: entry `{}` has `{}`, which was renamed to `{}` — rename the field in this entry: `{{ {} = \"{}\" {} = \"…\" … }}`",
-                r.param, key, from, to, r.key, key, to
-            ));
-        }
         if let Some(f) = fields.keys().filter_map(|k| k.as_str()).find(|k| !r.fields.iter().any(|f| f == k)) {
             return Err(format!("entries {}: entry `{}` has `{}`, which is no field of this list — its fields: {}", r.param, key, f, r.fields.join(", ")));
         }
@@ -699,15 +690,10 @@ fn each_field<'f>(name: &str, fields: &'f serde_yaml::Mapping) -> Result<Option<
     match fields.get(field) {
         Some(v) => Ok(Some(v)),
         None => Err(format!(
-            "`each.{}`: the entry has no field `{}` — it has {}{}",
+            "`each.{}`: the entry has no field `{}` — it has {}",
             field,
             field,
-            fields.keys().filter_map(|k| k.as_str()).map(|k| format!("`{}`", k)).collect::<Vec<_>>().join(", "),
-            RENAMED_FIELDS
-                .iter()
-                .find(|(_, from, to)| *to == field && fields.contains_key(*from))
-                .map(|(list, from, to)| format!(". `{}` of an entry of `{}` was renamed to `{}` — rename the field in the entry", from, list, to))
-                .unwrap_or_default()
+            fields.keys().filter_map(|k| k.as_str()).map(|k| format!("`{}`", k)).collect::<Vec<_>>().join(", ")
         )),
     }
 }
@@ -1907,10 +1893,7 @@ pub fn interface_read<'a>(key: &str, files: &'a [UsedInterfaceFile]) -> Result<(
             .iter()
             .find(|o| o.name == value)
             .map(|o| (vec![f.interface.name.as_str()], o))
-            .ok_or_else(|| {
-                let has = |n: &str| f.interface.outputs.iter().any(|o| o.name == n);
-                format!("`${{interface.{}}}`: the interface folder `{}` has no value `{}` — it has {}{}", key, folder, value, values(f), renamed_export_hint(value, &has))
-            });
+            .ok_or_else(|| format!("`${{interface.{}}}`: the interface folder `{}` has no value `{}` — it has {}", key, folder, value, values(f)));
     }
     let carriers: Vec<(&UsedInterfaceFile, &satz::OfferedOutput)> =
         files.iter().filter_map(|f| f.interface.outputs.iter().find(|o| o.name == key).map(|o| (f, o))).collect();
@@ -1918,8 +1901,7 @@ pub fn interface_read<'a>(key: &str, files: &'a [UsedInterfaceFile]) -> Result<(
         let mut all: Vec<String> = files.iter().flat_map(|f| f.interface.outputs.iter().map(|o| format!("`{}`", o.name))).collect();
         all.sort();
         all.dedup();
-        let has = |n: &str| files.iter().any(|f| f.interface.outputs.iter().any(|o| o.name == n));
-        return Err(format!("`${{interface.{}}}`: no used interface folder has a value `{}` — they have {}{}", key, key, all.join(", "), renamed_export_hint(key, &has)));
+        return Err(format!("`${{interface.{}}}`: no used interface folder has a value `{}` — they have {}", key, key, all.join(", ")));
     };
     if carriers.iter().any(|(_, o)| o.value != first.value) {
         return Err(format!(
@@ -2062,328 +2044,6 @@ pub fn apply_suppressions(
         }
     }
     Ok(())
-}
-
-/// Params a release renamed, and what they are called now. A renamed param is a
-/// HARD ERROR wherever it is declared, because the failure it prevents is silent:
-/// nothing refuses a param no pack reads, so an estate left on the old name keeps
-/// transpiling and the pack quietly uses its own default — a different project, a
-/// different bucket, an orphaned archive. Every entry stays for one release line and
-/// is removed when the fleet is past it; the rule that everyone is on the current
-/// version is what makes removal safe.
-pub(crate) const RENAMED_PARAMS: &[(&str, &str, &str)] = &[
-    (
-        "logsink_project_name",
-        "logsink_project_id",
-        "it is the project id, and the project's display name is now `logsink_project_display_name`",
-    ),
-    (
-        "use_interface_notice",
-        "interface_notice_pubsub",
-        "the change notice is a choice of delivery forms, `question oneof interface_notice`, and Pub/Sub is its option; the `use \"presets/interface-notice.satz\" when …` line names the new param too",
-    ),
-    (
-        "use_workload_deployer",
-        "use_delegation",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "workload_deployers",
-        "delegations",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "workload_deployer_folders",
-        "delegated_folders",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "deployer_folder_roles",
-        "delegated_folders_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "deployer_organization_roles",
-        "delegation_organization_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "deployer_group_roles",
-        "delegation_group_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "deployer_billing_roles",
-        "delegations",
-        "the roles a delegation's account holds on the billing account are `billing_roles` of its entry in `delegations` (`presets/delegation.satz`), `roles/billing.user` unless the entry says more (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "use_project_onboarding",
-        "use_delegated_projects",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "projects",
-        "delegated_projects",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "project_onboarding_folder",
-        "delegated_projects_folder",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "use_folder_workload",
-        "use_delegation",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "folder_workloads",
-        "delegations",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "folder_workload_folders",
-        "delegated_folders",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "folder_workload_roles",
-        "delegated_folders_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "folder_workload_organization_roles",
-        "delegation_organization_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "folder_workload_group_roles",
-        "delegation_group_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "use_project_workload",
-        "use_delegated_projects",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "project_workload_projects",
-        "delegated_projects",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "project_workload_folder",
-        "delegated_projects_folder",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "project_workload_shared_projects",
-        "delegated_projects",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "project_workload_roles",
-        "delegated_projects_roles",
-        "delegated access is one base preset and one preset per kind of target: `presets/delegation.satz` (list `delegations`: the account, its infrastructure project, its state bucket and its group), `presets/delegated-folders.satz` (list `delegated_folders`) and `presets/delegated-projects.satz` (list `delegated_projects`), each entry of which names its delegation (`presets/CHANGELOG.md`, Breaking changes, has the steps)",
-    ),
-    (
-        "svc_iac_users_group",
-        "estate_account_user_group",
-        "the param names the estate account user group, the group whose members may act as the estate account; its value, the group's name, stays as it is (`presets/CHANGELOG.md`, Breaking changes, v0.102.0)",
-    ),
-];
-
-/// Params a release removed, and why. Refused like a renamed param, for the same reason:
-/// a param no pack reads is not an error, so an estate left binding one would transpile
-/// and quietly lose the choice it made. An entry stays for one release line.
-pub(crate) const REMOVED_PARAMS: &[(&str, &str)] = &[
-    (
-        "delegation_project_folder",
-        "every delegation's infrastructure project is created in the infrastructure folder, `google_folder.infra_folder`, beside the organization's own; there is no choice left to make. Delete the line: a project that stood elsewhere moves into that folder at the next apply, in place (`presets/CHANGELOG.md`, Breaking changes, v0.102.0)",
-    ),
-    (
-        "deployer_project_folder",
-        "every delegation's infrastructure project is created in the infrastructure folder, `google_folder.infra_folder`; there is no choice left to make. Delete the line (`presets/CHANGELOG.md`, Breaking changes, v0.102.0)",
-    ),
-    (
-        "folder_workload_project_folder",
-        "every delegation's infrastructure project is created in the infrastructure folder, `google_folder.infra_folder`; there is no choice left to make. Delete the line (`presets/CHANGELOG.md`, Breaking changes, v0.102.0)",
-    ),
-];
-
-/// The fields of a list param's entries a release renamed: (list param, old field, new
-/// field). An entry that still carries the old field is refused naming the new one, ahead of
-/// the generic "no field of this list" refusal.
-pub(crate) const RENAMED_FIELDS: &[(&str, &str, &str)] = &[("delegations", "owner_group", "estate_account_user_group")];
-
-/// The refusal of a list param's binding whose entry still carries a field a release
-/// renamed, naming the entry and the new field — at the binding's line, before a pack's
-/// `each` would stop on the missing field inside the pack.
-fn renamed_field_in(list: &str, value: &serde_yaml::Value) -> Option<String> {
-    let serde_yaml::Value::Sequence(entries) = value else { return None };
-    RENAMED_FIELDS.iter().filter(|(l, _, _)| *l == list).find_map(|(_, from, to)| {
-        entries.iter().enumerate().find_map(|(n, e)| {
-            let serde_yaml::Value::Mapping(fields) = e else { return None };
-            fields.contains_key(*from).then(|| {
-                let which = match fields.get("name").and_then(|v| v.as_str()) {
-                    Some(name) => format!("entry `{}`", name),
-                    None => format!("entry {}", n + 1),
-                };
-                format!(
-                    "{}: {} has `{}`, which was renamed to `{}` — rename the field in every entry of `{}`",
-                    list, which, from, to, list
-                )
-            })
-        })
-    })
-}
-
-/// The exports a release renamed: (old name, new name). A read of the old name names the
-/// new one; a read of the new name from an interface folder that still carries the old one
-/// says the folder was copied before the rename.
-pub const RENAMED_EXPORTS: &[(&str, &str)] = &[
-    ("iac_account", "estate_account"),
-    ("account_group", "estate_account_user_group"),
-    ("deploy_project_id", "infrastructure_project_id"),
-];
-
-/// `Some(error)` if this param name was renamed. Declared anywhere — an estate, a
-/// `.local` fork, a pack — it stops the transpile and names the replacement.
-pub(crate) fn renamed_param(name: &str, file: &str, line: usize) -> Option<PipelineError> {
-    if let Some((_, why)) = REMOVED_PARAMS.iter().find(|(from, _)| *from == name) {
-        return Some(PipelineError {
-            file: file.to_string(),
-            line,
-            msg: format!(
-                "param `{}` was removed — {}. A param no pack reads is not an error, so leaving it would silently do nothing.",
-                name, why
-            ),
-        });
-    }
-    RENAMED_PARAMS.iter().find(|(from, _, _)| *from == name).map(|(_, to, why)| PipelineError {
-        file: file.to_string(),
-        line,
-        msg: format!(
-            "param `{}` was renamed to `{}` — {}. Rename it here; a param no pack reads is not an error, so leaving it would silently take the new param's default instead.",
-            name, to, why
-        ),
-    })
-}
-
-/// What a read of `value` from an interface folder that has no such value is told beyond
-/// the values it has, when a release renamed it: the new name, or — the folder carrying
-/// the old name — that the folder is to be copied again.
-fn renamed_export_hint(value: &str, has: &dyn Fn(&str) -> bool) -> String {
-    if let Some((_, to)) = RENAMED_EXPORTS.iter().find(|(from, _)| *from == value) {
-        return format!(". `{}` was renamed to `{}` — read `{}`", value, to, to);
-    }
-    if let Some((from, _)) = RENAMED_EXPORTS.iter().find(|(_, to)| *to == value).filter(|(from, _)| has(from)) {
-        return format!(
-            ". The folder carries `{}`, the name of `{}` before it was renamed — it was copied from an older transpile of the organization's estate; copy it again",
-            from, value
-        );
-    }
-    String::new()
-}
-
-/// A pack the library MOVED, and where it lives now. `from` is either an exact
-/// path or a directory prefix ending in `/`, which covers the forks and adoption
-/// deltas beside it (`<x>.local.satz`, `<x>.diff.satz`) without a row each.
-///
-/// A `use` of a moved path is refused, and the refusal is the whole of it: satz
-/// rewrites no estate for a move. `edit` is the hand edit the refusal names, and
-/// `presets/CHANGELOG.md` under `## Breaking changes` carries the same steps in full.
-/// Like a renamed param, an entry stays for one release line and is removed once
-/// the fleet is past it.
-struct MovedPack {
-    from: &'static str,
-    to: &'static str,
-    why: &'static str,
-    edit: &'static str,
-}
-
-const MOVED_PACKS: &[MovedPack] = &[
-    MovedPack {
-        from: "presets/cis-extensions/",
-        to: "presets/cis/",
-        why: "the CIS packs live in one folder, the baseline beside the extensions it gates",
-        edit: "Change the path inside the quotes and nothing else on this line; a `.local.satz` fork and its `.diff.satz` move to the new folder as they are, and the pristine copy at the old path is deleted",
-    },
-    MovedPack {
-        from: "presets/CIS-GCP-Foundation-4.0.satz",
-        to: "presets/cis/CIS-GCP-Foundation-4.0.satz",
-        why: "the CIS packs live in one folder, and the baseline declares its own `google_org_policy_policy { … }` now",
-        edit: "Change the path inside the quotes, and move the line of the pristine baseline out of `google_org_policy_policy { … }` to the top level; the line of a `.local.satz` fork stays inside the block, and the fork and its `.diff.satz` move to the new folder as they are. The pristine copy at the old path is deleted, not moved",
-    },
-    MovedPack {
-        from: "presets/workload-deployer.satz",
-        to: "presets/delegation.satz",
-        why: "delegated access is one base preset, `presets/delegation.satz`, and one preset per kind of target; the folders a delegation's account works in are `presets/delegated-folders.satz`",
-        edit: "Change the path inside the quotes, add `use \"presets/delegated-folders.satz\" when use_delegated_folders` for the folders, and rename the params the transpile then names — `presets/CHANGELOG.md` under Breaking changes has the steps",
-    },
-    MovedPack {
-        from: "presets/folder-workload.satz",
-        to: "presets/delegation.satz",
-        why: "delegated access is one base preset, `presets/delegation.satz`, and one preset per kind of target; the folders a delegation's account works in are `presets/delegated-folders.satz`",
-        edit: "Change the path inside the quotes, add `use \"presets/delegated-folders.satz\" when use_delegated_folders` for the folders, and rename the params the transpile then names — `presets/CHANGELOG.md` under Breaking changes has the steps",
-    },
-    MovedPack {
-        from: "presets/project-onboarding.satz",
-        to: "presets/delegated-projects.satz",
-        why: "a delegated project is worked by the account of a delegation, `presets/delegation.satz`, and has none of its own",
-        edit: "Change the path inside the quotes, add `use \"presets/delegation.satz\" when use_delegation` with an entry of `delegations` per account, and rename the params the transpile then names — `presets/CHANGELOG.md` under Breaking changes has the steps",
-    },
-    MovedPack {
-        from: "presets/project-workload.satz",
-        to: "presets/delegated-projects.satz",
-        why: "a delegated project is worked by the account of a delegation, `presets/delegation.satz`, and has none of its own",
-        edit: "Change the path inside the quotes, add `use \"presets/delegation.satz\" when use_delegation` with an entry of `delegations` per account, and rename the params the transpile then names — `presets/CHANGELOG.md` under Breaking changes has the steps",
-    },
-];
-
-/// Where a `use` path lives now, if the library moved it.
-///
-/// A directory entry carries everything under it. An exact entry carries the
-/// pack's own siblings too — `<stem>.local.satz`, the estate's fork, and
-/// `<stem>.diff.satz`, its adoption delta — because a fork left behind at the old
-/// path is the worst case of all: nothing would refuse it, and the estate would
-/// transpile that copy forever.
-fn moved_to(use_path: &str) -> Option<(String, &'static MovedPack)> {
-    MOVED_PACKS.iter().find_map(|m| {
-        if let Some(rest) = m.from.strip_suffix('/') {
-            return use_path
-                .strip_prefix(m.from)
-                .filter(|_| !rest.is_empty())
-                .map(|tail| (format!("{}{}", m.to, tail), m));
-        }
-        if use_path == m.from {
-            return Some((m.to.to_string(), m));
-        }
-        let from_stem = m.from.strip_suffix(".satz")?;
-        let to_stem = m.to.strip_suffix(".satz")?;
-        let sibling = use_path
-            .strip_prefix(from_stem)
-            .filter(|s| s.starts_with('.') && s.ends_with(".satz"))?;
-        Some((format!("{}{}", to_stem, sibling), m))
-    })
-}
-
-/// `Some(error)` if this `use` names a pack that moved.
-///
-/// Refused rather than followed: the old file is still on disk in every estate
-/// that fetched it, so a `use` of the old path keeps transpiling against a copy
-/// nothing will ever update again — a pack frozen at the version it had the day
-/// the library moved it, with no sign that anything is wrong.
-fn moved_pack(use_path: &str, file: &str, line: usize) -> Option<PipelineError> {
-    moved_to(use_path).map(|(to, m)| PipelineError {
-        file: file.to_string(),
-        line,
-        msg: format!(
-            "use \"{}\": this pack moved to \"{}\" — {}. {}. Commenting the line out instead takes what the pack created off the organization at the next apply. `satz get-presets` installs the pack at its new path; `## Breaking changes` in presets/CHANGELOG.md has every step.",
-            use_path, to, m.why, m.edit
-        ),
-    })
 }
 
 /// Transpile an estate source to per-file fragments plus the estate environment.
@@ -2787,9 +2447,6 @@ fn resolve_interfaces(
     for (f, i, _) in &declared {
         for u in &i.uses {
             if let Some(p) = &u.when {
-                if let Some(e) = renamed_param(p, f, u.line) {
-                    return Err(e);
-                }
                 if !env.contains_key(p) {
                     return perr(
                         f,
@@ -3264,18 +2921,6 @@ fn contribution_seed(
     }
     let mut records = Vec::new();
     for r in raw {
-        // A list a release renamed: no pack declares the old name any more, so the
-        // entries would reach nothing and nothing would say so.
-        if let Some((from, to, why)) = RENAMED_PARAMS.iter().find(|(from, _, _)| *from == r.param) {
-            return perr(
-                &r.file,
-                r.line,
-                format!(
-                    "{}{}: the list `{}` was renamed to `{}` — {}. Rename the declaration to `{}{}`; left as it is, its entries reach no pack.",
-                    satz::CONTRIBUTES_PREFIX, from, from, to, why, satz::CONTRIBUTES_PREFIX, to
-                ),
-            );
-        }
         // the contributing file's local values, resolved against the params as the seed
         // pass holds them — a named use's, for a file of one
         let mut scope = std::borrow::Cow::Borrowed(r.scope.as_ref().unwrap_or(&env));
@@ -3286,7 +2931,7 @@ fn contribution_seed(
         let entries = match resolve_value(&r.value, &scope, &r.file, r.line)? {
             serde_yaml::Value::Sequence(s) => s,
             // `parse` refuses a contribution that is not a list.
-            other => return perr(&r.file, r.line, format!("{}{}: expected a list, found {:?}", satz::CONTRIBUTES_PREFIX, r.param, other)),
+            other => return perr(&r.file, r.line, format!("{}{}: expected a list, found {}", satz::CONTRIBUTES_PREFIX, r.param, found_value(&other))),
         };
         let values: Vec<String> = entries.iter().map(contributed_entry).collect();
         let base = seed.get(&r.param).or_else(|| env.get(&r.param)).cloned();
@@ -3352,6 +2997,28 @@ fn contribution_seed(
 /// fleet's deepest chain is two — and exists only so a cyclic `use` reports an
 /// error instead of overflowing the stack.
 const MAX_USE_DEPTH: usize = 64;
+
+/// The depth of the file a `use` at `depth` brings in, or the refusal at that `use`.
+fn use_depth(depth: usize, path: &str, file_name: &str, line: usize) -> Result<usize, PipelineError> {
+    if depth >= MAX_USE_DEPTH {
+        return perr(file_name, line, format!("use \"{}\": `use` nested more than {} files deep — a file that uses itself, directly or through another?", path, MAX_USE_DEPTH));
+    }
+    Ok(depth + 1)
+}
+
+/// A resolved value as a message names it: a scalar as it is written, anything else by
+/// its kind.
+fn found_value(v: &serde_yaml::Value) -> String {
+    match v {
+        serde_yaml::Value::Null => "no value".to_string(),
+        serde_yaml::Value::Bool(b) => format!("`{}`", b),
+        serde_yaml::Value::Number(n) => format!("`{}`", n),
+        serde_yaml::Value::String(s) => format!("`\"{}\"`", s),
+        serde_yaml::Value::Sequence(_) => "a list".to_string(),
+        serde_yaml::Value::Mapping(_) => "an object".to_string(),
+        serde_yaml::Value::Tagged(_) => "a value known only at apply".to_string(),
+    }
+}
 
 /// Absorb params from every `use`d file, depth-first in document order, first
 /// definition wins. Descends through resource maps and folders because `use` is
@@ -3466,9 +3133,6 @@ impl QuestionsWalk<'_, '_> {
     /// One body of `file` at `segs`: the questions and notices of every file it `use`s, the
     /// params they declare, and where each param is read.
     fn items(&mut self, items: &[Entry], file: &File, file_name: &str, segs: &mut Vec<Seg>, depth: usize) -> Result<(), PipelineError> {
-        if depth > MAX_USE_DEPTH {
-            return perr(file_name, 0, format!("`use` nested more than {} deep — cyclic?", MAX_USE_DEPTH));
-        }
         for item in items {
             self.uses.note_entry(item, segs, file, file_name);
             match item {
@@ -3483,9 +3147,6 @@ impl QuestionsWalk<'_, '_> {
                 Entry::Use { path, as_key, named, when, line } => {
                     if let Some(p) = when {
                         self.uses.note_use_gate(p, file_name, *line);
-                        if let Some(e) = renamed_param(p, file_name, *line) {
-                            return Err(e);
-                        }
                         if !self.env.contains_key(p) {
                             return perr(file_name, *line, format!("use … when {}: unknown param `{}`", p, p));
                         }
@@ -3507,7 +3168,7 @@ impl QuestionsWalk<'_, '_> {
                         self.named = Some((n.clone(), owned.clone()));
                         self.uses.scope(Some((n.clone(), owned.clone())));
                         let entry = Entry::Use { path: path.clone(), as_key: None, named: None, when: None, line: *line };
-                        let walked = self.items(std::slice::from_ref(&entry), file, file_name, segs, depth + 1);
+                        let walked = self.items(std::slice::from_ref(&entry), file, file_name, segs, use_depth(depth, path, file_name, *line)?);
                         self.uses.scope(None);
                         self.named = None;
                         std::mem::swap(self.env, &mut env);
@@ -3537,7 +3198,7 @@ impl QuestionsWalk<'_, '_> {
                     }
                     // `use "…" as <type>`: the file's entries are the content of that map
                     let pushed = as_key.as_ref().map(|k| segs.push(Seg::Map { key: k.clone(), named: false, name: None })).is_some();
-                    self.items(&used.items, &used, path, segs, depth + 1)?;
+                    self.items(&used.items, &used, path, segs, use_depth(depth, path, file_name, *line)?)?;
                     if pushed {
                         segs.pop();
                     }
@@ -3566,18 +3227,12 @@ fn collect_params(
     filled: &mut Vec<String>,
     bindings: Option<&NamedBindings>,
 ) -> Result<(), PipelineError> {
-    if depth > MAX_USE_DEPTH {
-        return perr(file_name, 0, format!("`use` nested more than {} deep — cyclic?", MAX_USE_DEPTH));
-    }
     for item in items {
         match item {
             // an `each` body declares no param, asks no question and uses no pack
             Entry::Attr { .. } | Entry::Each { .. } | Entry::When { .. } => {}
             Entry::Use { path, when, line, named, .. } => {
                 if let Some(p) = when {
-                    if let Some(e) = renamed_param(p, file_name, *line) {
-                        return Err(e);
-                    }
                     if !env.contains_key(p) {
                         return perr(file_name, *line, format!("use … when {}: unknown param `{}` — a `when` on a param nobody declares would silently drop the pack", p, p));
                     }
@@ -3619,7 +3274,7 @@ fn collect_params(
                         env.insert(i.name.clone(), resolved);
                     }
                 }
-                collect_params(&used.items, path, load, env, depth + 1, contributions, inputs, interface_files, filled, None)?;
+                collect_params(&used.items, path, load, env, use_depth(depth, path, file_name, *line)?, contributions, inputs, interface_files, filled, None)?;
             }
             Entry::Map { body, .. } => collect_params(body, file_name, load, env, depth, contributions, inputs, interface_files, filled, bindings)?,
         }
@@ -3978,9 +3633,10 @@ impl Walk<'_> {
     /// as an argument the provider has no such thing as, and `tofu validate` would be
     /// the first to say so.
     ///
-    /// A key that opens a nested block is followed one level down; a key that carries a
-    /// value is a leaf, because its content is data — a `labels` map's keys are the
-    /// customer's, not the schema's.
+    /// A key that opens a nested block is followed one level down, and so is each object
+    /// of a list written on a key the schema declares as a block — the list is how a
+    /// repeated block is written. Any other key that carries a value is a leaf, because
+    /// its content is data — a `labels` map's keys are the customer's, not the schema's.
     fn check_body<'e>(
         &self,
         tf_type: &str,
@@ -4000,9 +3656,9 @@ impl Walk<'_> {
         let borrowed: Vec<&str> = path.iter().map(String::as_str).collect();
         let Some(keys) = self.types.body_keys(tf_type, &borrowed) else { return Ok(()) };
         for e in entries {
-            let (key, line, body, named) = match e {
-                Entry::Attr { key, line, .. } => (key, *line, None, false),
-                Entry::Map { key, name, body, line } => (key, *line, Some(body), name.is_some()),
+            let (key, line, body, named, value) = match e {
+                Entry::Attr { key, value, line } => (key, *line, None, false, Some(value)),
+                Entry::Map { key, name, body, line } => (key, *line, Some(body), name.is_some(), None),
                 Entry::Use { .. } => continue,
                 Entry::Each { list, key, line, .. } => {
                     return perr(file_name, *line, format!("`each {} by {} {{ … }}` inside a resource body — it stands directly inside a resource type map", list, key))
@@ -4023,6 +3679,19 @@ impl Walk<'_> {
                 if keys.blocks.contains(&key) {
                     path.push(key);
                     self.check_level(tf_type, path, body, file_name)?;
+                    path.pop();
+                }
+            }
+            // A repeated block is a list of objects: each object is one block of that
+            // name, and its keys are the block's. An item that is a param is data.
+            else if let Some(Value::List(items)) = value {
+                if keys.blocks.contains(&key) {
+                    path.push(key);
+                    for item in items {
+                        if let Value::Obj(body) = item {
+                            self.check_level(tf_type, path, body, file_name)?;
+                        }
+                    }
                     path.pop();
                 }
             }
@@ -4366,9 +4035,6 @@ impl Walk<'_> {
     /// `use … when <param>`: a param nobody declares is an error, not `false`
     /// — a typo would otherwise drop the pack without a word.
     fn when_holds(&self, param: &str, file_name: &str, line: usize) -> Result<bool, PipelineError> {
-        if let Some(e) = renamed_param(param, file_name, line) {
-            return Err(e);
-        }
         if !self.genv.contains_key(param) {
             return perr(
                 file_name,
@@ -4777,11 +4443,6 @@ impl Walk<'_> {
                     return perr(file_name, *line, "a `when` reached the walk at the top level of a file");
                 }
                 Entry::Use { path: use_path, as_key, named, when, line } => {
-                    // Before the `when` guard: a line gated off still points at a
-                    // stale copy, and the fleet migrates once.
-                    if let Some(e) = moved_pack(use_path, file_name, *line) {
-                        return Err(e);
-                    }
                     if let Some(p) = when {
                         if !self.when_holds(p, file_name, *line)? {
                             continue;
@@ -4887,17 +4548,20 @@ impl Walk<'_> {
                             let fname = self.key_text(key, file_name, *line)?;
                             self.folder_node(&fname, body, file_name, own, all, *line, path)?;
                         }
-                        Entry::Map { key, name: Some(n), body, line } => {
-                            let fname = self.key_text(n, file_name, *line)?;
-                            let _ = self.key_text(key, file_name, *line)?;
-                            self.folder_node(&fname, body, file_name, own, all, *line, path)?;
+                        Entry::Map { key, name: Some(n), line, .. } => {
+                            let (word, label) = (self.key_text(key, file_name, *line)?, self.key_text(n, file_name, *line)?);
+                            return perr(
+                                file_name,
+                                *line,
+                                format!(
+                                    "`{} \"{}\" {{ … }}` inside a `google_folder` map: an entry there is a folder's label and its body, `{} {{ … }}` or `\"{}\" {{ … }}` — `{}` before the label is read by nothing; delete it",
+                                    word, label, label, label, word
+                                ),
+                            );
                         }
                         // `google_folder { use "…" }` — the pack's items are folder-map
                         // content (named folder nodes), in their own fragment.
                         Entry::Use { path: use_path, as_key, when, line, .. } => {
-                            if let Some(e) = moved_pack(use_path, file_name, *line) {
-                                return Err(e);
-                            }
                             if let Some(p) = when {
                                 if !self.when_holds(p, file_name, *line)? {
                                     continue;
@@ -5270,9 +4934,6 @@ impl Walk<'_> {
                             continue;
                         }
                         Entry::Use { path: use_path, as_key, when, line, .. } => {
-                            if let Some(e) = moved_pack(use_path, file_name, *line) {
-                                return Err(e);
-                            }
                             if let Some(p) = when {
                                 if !self.when_holds(p, file_name, *line)? {
                                     continue;
@@ -5404,7 +5065,7 @@ fn insert_grant(
     let list = match roles {
         serde_yaml::Value::Sequence(s) => s.clone(),
         one @ serde_yaml::Value::String(_) => vec![one.clone()],
-        other => return perr(file_name, line, format!("grant roles must be a list, got {:?}", other)),
+        other => return perr(file_name, line, format!("grant roles must be a list, got {}", found_value(other))),
     };
     let mut edges = std::collections::BTreeSet::new();
     for r in list {
@@ -5432,13 +5093,13 @@ fn insert_grant(
                         "import-id" => {
                             import_id = match v.as_str() {
                                 Some(id) => id.to_string(),
-                                None => return perr(file_name, line, format!("grant: \"import-id\" must be a string, got {:?}", v)),
+                                None => return perr(file_name, line, format!("grant: \"import-id\" must be a string, got {}", found_value(v))),
                             }
                         }
                         "role" => {
                             role = match v.as_str() {
                                 Some(r) => r.to_string(),
-                                None => return perr(file_name, line, format!("grant: `role` must be a string, got {:?}", v)),
+                                None => return perr(file_name, line, format!("grant: `role` must be a string, got {}", found_value(v))),
                             }
                         }
                         other => {
@@ -5451,11 +5112,11 @@ fn insert_grant(
                     }
                 }
                 if role.is_empty() {
-                    return perr(file_name, line, format!("conditional grant has no role: {:?}", m));
+                    return perr(file_name, line, format!("conditional grant has no role — its keys are {}; write `role = \"roles/…\"` in it", m.keys().filter_map(|k| k.as_str()).map(|k| format!("`{}`", k)).collect::<Vec<_>>().join(", ")));
                 }
                 (role, condition, import_id)
             }
-            other => return perr(file_name, line, format!("grant role must be a string or a conditional mapping, got {:?}", other)),
+            other => return perr(file_name, line, format!("grant role must be a string or a conditional mapping, got {}", found_value(&other))),
         };
         edges.insert(GrantEdge { member: member.to_string(), role, condition, import_id, ..Default::default() });
     }
@@ -5557,115 +5218,6 @@ pub fn fold_fragments(table: &dyn TypeTable, frags: &[Fragment]) -> Folded {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_renamed_param_is_refused_by_name_wherever_it_is_declared() {
-        // The failure this prevents is silent: nothing refuses a param no pack reads,
-        // so an estate left on the old name would transpile and quietly take the new
-        // param's default — a different project, and an archive nobody writes to.
-        let err = renamed_param("logsink_project_name", "e.satz", 3).expect("the old name is refused");
-        assert!(err.msg.contains("logsink_project_id"), "the error names the new param: {}", err.msg);
-        assert!(err.msg.contains("logsink_project_display_name"), "and where the display name went: {}", err.msg);
-        assert!(err.msg.contains("silently"), "and why it is an error at all: {}", err.msg);
-        assert_eq!((err.file.as_str(), err.line), ("e.satz", 3), "with the line to edit");
-        assert!(renamed_param("logsink_project_id", "e.satz", 3).is_none(), "the new name is fine");
-        assert!(renamed_param("customer_shortname", "e.satz", 3).is_none(), "and so is every other param");
-    }
-
-    /// The renames before 1.0 (ADR 0096): a param, a removed param, an entry field and an
-    /// export are each refused naming what holds now.
-    #[test]
-    fn the_names_renamed_before_1_0_are_refused_and_name_the_new_ones() {
-        let err = renamed_param("svc_iac_users_group", "e.satz", 3).expect("the old name is refused");
-        assert!(err.msg.contains("renamed to `estate_account_user_group`"), "{}", err.msg);
-        let err = renamed_param("delegation_project_folder", "e.satz", 4).expect("the removed param is refused");
-        assert!(err.msg.contains("was removed") && err.msg.contains("infrastructure folder"), "{}", err.msg);
-        assert_eq!(err.line, 4);
-        let list: serde_yaml::Value = serde_yaml::from_str("[{ name: shop, owner_group: a@example.com }]").unwrap();
-        let msg = renamed_field_in("delegations", &list).expect("the old field is refused");
-        assert!(msg.contains("entry `shop` has `owner_group`, which was renamed to `estate_account_user_group`"), "{}", msg);
-        assert!(renamed_field_in("delegated_folders", &list).is_none(), "the field is renamed in its own list only");
-        let none = |_: &str| false;
-        assert!(renamed_export_hint("iac_account", &none).contains("renamed to `estate_account`"));
-        let old = |n: &str| n == "deploy_project_id";
-        assert!(renamed_export_hint("infrastructure_project_id", &old).contains("copy it again"));
-        assert!(renamed_export_hint("state_bucket", &old).is_empty());
-    }
-
-    #[test]
-    fn the_names_of_the_packs_before_delegation_are_refused_and_name_the_delegation_ones() {
-        // The packs were replaced twice: every param of either generation, and the lists a
-        // team's request file adds to, are each refused with the name that holds today.
-        for (from, to) in [
-            ("use_workload_deployer", "use_delegation"),
-            ("workload_deployers", "delegations"),
-            ("workload_deployer_folders", "delegated_folders"),
-            ("deployer_project_folder", "infrastructure folder"),
-            ("deployer_folder_roles", "delegated_folders_roles"),
-            ("deployer_organization_roles", "delegation_organization_roles"),
-            ("deployer_group_roles", "delegation_group_roles"),
-            ("deployer_billing_roles", "billing_roles"),
-            ("use_project_onboarding", "use_delegated_projects"),
-            ("projects", "delegated_projects"),
-            ("project_onboarding_folder", "delegated_projects_folder"),
-            ("use_folder_workload", "use_delegation"),
-            ("folder_workloads", "delegations"),
-            ("folder_workload_folders", "delegated_folders"),
-            ("folder_workload_project_folder", "infrastructure folder"),
-            ("folder_workload_roles", "delegated_folders_roles"),
-            ("use_project_workload", "use_delegated_projects"),
-            ("project_workload_projects", "delegated_projects"),
-            ("project_workload_shared_projects", "delegated_projects"),
-            ("project_workload_roles", "delegated_projects_roles"),
-        ] {
-            let err = renamed_param(from, "e.satz", 3).unwrap_or_else(|| panic!("`{}` must be refused", from));
-            assert!(err.msg.contains(to), "`{}`: the error names `{}` — got {}", from, to, err.msg);
-        }
-        let load = |p: &str| match p {
-            "requests/pay.satz" => Ok("pack pay_request version \"1\"\nparams {\n  contributes_folder_workloads = [\n    { name = \"pay\" },\n  ]\n}\n".to_string()),
-            other => Err(format!("no load: {}", other)),
-        };
-        for (path, now) in [
-            ("presets/workload-deployer.satz", "presets/delegation.satz"),
-            ("presets/folder-workload.satz", "presets/delegation.satz"),
-            ("presets/folder-workload.local.satz", "presets/delegation.local.satz"),
-            ("presets/project-onboarding.satz", "presets/delegated-projects.satz"),
-            ("presets/project-workload.satz", "presets/delegated-projects.satz"),
-        ] {
-            let estate = format!("estate t\n\nuse \"{}\"\n", path);
-            let Err(err) = compile_estate("t.satz", &estate, &Table, &load) else {
-                panic!("{}: the old path must be refused", path);
-            };
-            assert!(err.msg.contains(now), "{}: {}", path, err.msg);
-        }
-        // a vendored request file that still adds to the old list: silent before, because a
-        // contribution to a list no pack declares is how a pack that is off is skipped
-        let Err(err) = compile_estate("t.satz", "estate t\n\nuse \"requests/pay.satz\"\n", &Table, &load) else {
-            panic!("a contribution to a renamed list must be refused");
-        };
-        assert!(err.msg.contains("contributes_delegations"), "{}", err.msg);
-        assert_eq!((err.file.as_str(), err.line), ("requests/pay.satz", 3), "{}", err.msg);
-    }
-
-    #[test]
-    fn the_notice_boolean_is_refused_as_a_binding_and_as_a_gate() {
-        // The change notice became a choice: `use_interface_notice` is refused wherever it
-        // stands, bound in `params {}` or named by the `use … when` line, and both name the
-        // option that replaced it.
-        let bound = "estate e\n\nparams {\n  use_interface_notice = true\n}\n";
-        let load = |p: &str| Err(format!("no load: {}", p));
-        let Err(err) = compile_estate("e.satz", bound, &Table, &load) else {
-            panic!("the old binding must be refused")
-        };
-        assert!(err.msg.contains("interface_notice_pubsub"), "{}", err.msg);
-        assert_eq!(err.line, 4, "the binding's line: {}", err.msg);
-        let gated = "estate e\n\nuse \"x.satz\" when use_interface_notice\n";
-        let Err(err) = compile_estate("e.satz", gated, &Table, &load) else {
-            panic!("the old gate must be refused")
-        };
-        assert!(err.msg.contains("interface_notice_pubsub"), "{}", err.msg);
-        assert!(err.msg.contains("oneof interface_notice"), "{}", err.msg);
-    }
 
     /// `contributes_<target>` — one pack adding entries to another pack's list param.
     ///
@@ -6691,74 +6243,6 @@ google_org_policy_policy {
         assert_eq!(fe.questions.len(), 1, "a nested `use` must absorb the pack's questions");
         assert_eq!(fe.questions[0].pack, "cis");
         assert_eq!(fe.questions[0].questions[0].subject, "cis_dns_logging");
-    }
-
-    /// A moved pack is refused wherever it is `use`d, and whether or not its gate
-    /// holds. A line gated off still names a path whose local copy nothing will
-    /// update again, so letting it pass would leave the hand edit in two rounds:
-    /// one for the lines that are on, another whenever somebody answers yes.
-    #[test]
-    fn a_moved_pack_is_refused_at_every_use_site() {
-        let load = |p: &str| Err(format!("no load: {}", p));
-        let forms = [
-            ("top level", "estate t\n\nuse \"presets/cis-extensions/cmek.satz\"\n"),
-            (
-                "inside the map",
-                "estate t\n\ngoogle_org_policy_policy {\n  use \"presets/cis-extensions/cmek.satz\"\n}\n",
-            ),
-            (
-                "inside a folder",
-                "estate t\n\ngoogle_folder {\n  use \"presets/cis-extensions/cmek.satz\"\n}\n",
-            ),
-            (
-                "gated off",
-                "estate t\n\nparams { cis_cmek_required = false }\n\nuse \"presets/cis-extensions/cmek.satz\" when cis_cmek_required\n",
-            ),
-        ];
-        for (form, estate) in forms {
-            let Err(err) = compile_estate("t.satz", estate, &Table, &load) else {
-                panic!("{}: a moved pack must be refused", form);
-            };
-            assert!(
-                err.msg.contains("moved to \"presets/cis/cmek.satz\""),
-                "{}: the refusal must name where the pack lives now — got {}",
-                form,
-                err.msg
-            );
-            assert!(
-                err.msg.contains("Change the path inside the quotes") && err.msg.contains("## Breaking changes"),
-                "{}: the refusal must say what to edit and where the steps are — got {}",
-                form,
-                err.msg
-            );
-            assert!(!err.msg.contains("merge-presets"), "{}: no command migrates a moved pack — got {}", form, err.msg);
-        }
-    }
-
-    /// The directory entry covers what sits BESIDE a moved pack: a `.local` fork
-    /// and the adoption delta move with it, and an estate pointing at the old
-    /// fork is refused by the same rule rather than transpiling a copy that is now
-    /// orphaned.
-    #[test]
-    fn a_moved_fork_path_is_refused_too() {
-        let estate = "estate t\n\nuse \"presets/cis-extensions/cmek.local.satz\"\n";
-        let Err(err) = compile_estate("t.satz", estate, &Table, &|p| Err(format!("no load: {}", p)))
-        else {
-            panic!("a fork under a moved directory must be refused");
-        };
-        assert!(err.msg.contains("presets/cis/cmek.local.satz"), "{}", err.msg);
-        // The baseline's exact-path entry resolves as well, and carries the fork
-        // and the adoption delta beside it: an estate that forked the baseline
-        // points at `…local.satz`, and a fork left behind at the old path would
-        // transpile forever with nothing to refuse it.
-        for (from, to) in [
-            ("presets/CIS-GCP-Foundation-4.0.satz", "presets/cis/CIS-GCP-Foundation-4.0.satz"),
-            ("presets/CIS-GCP-Foundation-4.0.local.satz", "presets/cis/CIS-GCP-Foundation-4.0.local.satz"),
-            ("presets/CIS-GCP-Foundation-4.0.diff.satz", "presets/cis/CIS-GCP-Foundation-4.0.diff.satz"),
-        ] {
-            assert_eq!(moved_to(from).map(|(t, _)| t), Some(to.to_string()), "{}", from);
-        }
-        assert!(moved_to("presets/scc/scc-export.satz").is_none(), "a pack that did not move is not rewritten");
     }
 
     /// A pack the `when` guard skipped was never pulled in, so its claims must
@@ -7815,5 +7299,123 @@ mod locals_tests {
         assert_eq!(fe.actions[0].args, vec!["--value".to_string(), "from-k".to_string()]);
         assert_eq!(fe.suppressions[0].label, "b");
         assert_eq!(fe.tfvars["members"], serde_yaml::Value::Sequence(vec![serde_yaml::Value::String("user:k@example.com".into())]));
+    }
+}
+
+/// What the walk refuses at the line it stands on: a word before a folder's label, a key
+/// the schema does not name inside an object of a list that is a repeated block, a number
+/// outside what is read, and a `use` chain deeper than the cap.
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    /// A bucket with one repeated block, as the provider schema declares it.
+    struct Buckets;
+    impl TypeResolver for Buckets {
+        fn body_keys(&self, tf_type: &str, path: &[&str]) -> Option<BodyKeys> {
+            let keys = |blocks: &[&str], attributes: &[&str]| BodyKeys {
+                blocks: blocks.iter().map(|s| s.to_string()).collect(),
+                attributes: attributes.iter().map(|s| s.to_string()).collect(),
+            };
+            match (tf_type, path) {
+                ("google_storage_bucket", []) => Some(keys(&["lifecycle_rule"], &["name", "location", "labels"])),
+                ("google_storage_bucket", ["lifecycle_rule"]) => Some(keys(&["action", "condition"], &[])),
+                ("google_storage_bucket", ["lifecycle_rule", "action"]) => Some(keys(&[], &["type", "storage_class"])),
+                ("google_storage_bucket", ["lifecycle_rule", "condition"]) => Some(keys(&[], &["age", "with_state"])),
+                _ => None,
+            }
+        }
+        fn resolve(&self, key: &str) -> Option<ResolvedType> {
+            matches!(key, "google_storage_bucket" | "google_folder").then(|| ResolvedType { tf_type: key.into(), class: MergeClass::Entity, scope: Scope::Node })
+        }
+    }
+
+    const HEAD: &str = "estate e\nparams {\n  customer_organization_id = \"123456789012\"\n  rules = [ { whatever = 1 } ]\n}\n";
+
+    fn refused(body: &str, files: &[(&str, String)]) -> PipelineError {
+        let load = |p: &str| files.iter().find(|(n, _)| *n == p).map(|(_, s)| s.clone()).ok_or_else(|| format!("no such file {}", p));
+        match compile_estate("main.satz", &format!("{}{}", HEAD, body), &Buckets, &load) {
+            Err(e) => e,
+            Ok(_) => panic!("must be refused:\n{}", body),
+        }
+    }
+
+    fn bucket(rules: &str) -> String {
+        format!("google_storage_bucket {{\n  logs {{\n    name = \"acme-logs\"\n    lifecycle_rule = {}\n  }}\n}}\n", rules)
+    }
+
+    #[test]
+    fn a_key_inside_an_object_of_a_repeated_block_is_the_schema_s() {
+        let e = refused(&bucket("[\n      { action { type = \"Delete\" } condition { age = 30 } },\n      { bogus_key = 1 },\n    ]"), &[]);
+        assert_eq!(e.msg, "google_storage_bucket lifecycle_rule: unknown key `bogus_key` — the provider schema names no such argument or block here");
+        assert_eq!((e.file.as_str(), e.line), ("main.satz", 11));
+        // one level further down, the same
+        let e = refused(&bucket("[ { action { tpye = \"Delete\" } } ]"), &[]);
+        assert_eq!(e.msg, "google_storage_bucket lifecycle_rule action: unknown key `tpye` — the provider schema names no such argument or block here");
+        // the message is the one a block written with braces gets
+        let block = refused("google_storage_bucket {\n  logs {\n    name = \"acme-logs\"\n    lifecycle_rule {\n      bogus_key = 1\n    }\n  }\n}\n", &[]);
+        assert_eq!(block.msg, "google_storage_bucket lifecycle_rule: unknown key `bogus_key` — the provider schema names no such argument or block here");
+    }
+
+    #[test]
+    fn a_list_the_schema_does_not_declare_as_a_block_and_a_list_bound_as_a_param_are_data() {
+        let load = |p: &str| Err(format!("no such file {}", p));
+        for body in [
+            bucket("[ { action { type = \"Delete\" } condition { age = 30 with_state = \"ARCHIVED\" } } ]"),
+            // a param holds the list: its entries are data, read where they are bound
+            bucket("rules"),
+            // `labels` is an attribute: the keys of what it holds are the estate's
+            "google_storage_bucket {\n  logs {\n    name = \"acme-logs\"\n    labels = [ { anything = 1 } ]\n  }\n}\n".to_string(),
+        ] {
+            if let Err(e) = compile_estate("main.satz", &format!("{}{}", HEAD, body), &Buckets, &load) {
+                panic!("{}\n{}", e, body);
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_before_a_folder_s_label_is_refused_at_its_line() {
+        let e = refused("google_folder {\n  whatever \"team\" {\n    display_name = \"Team\"\n  }\n}\n", &[]);
+        assert_eq!((e.file.as_str(), e.line), ("main.satz", 7));
+        assert_eq!(
+            e.msg,
+            "`whatever \"team\" { … }` inside a `google_folder` map: an entry there is a folder's label and its body, `team { … }` or `\"team\" { … }` — `whatever` before the label is read by nothing; delete it"
+        );
+        // the top-level form, a type and a label, is one folder
+        let load = |p: &str| Err(format!("no such file {}", p));
+        let fe = compile_estate("main.satz", &format!("{}google_folder team {{\n  display_name = \"Team\"\n}}\n", HEAD), &Buckets, &load).unwrap_or_else(|e| panic!("{}", e));
+        assert!(fe.fragments.iter().any(|f| f.entities.keys().any(|a| a.tf_type == "google_folder" && a.label == "team")));
+    }
+
+    #[test]
+    fn a_number_outside_what_is_read_says_what_is() {
+        let e = refused("google_folder {\n  f {\n    display_name = 99999999999999999999999\n  }\n}\n", &[]);
+        assert_eq!(e.line, 8);
+        assert_eq!(
+            e.msg,
+            "number `99999999999999999999999` is outside what satz reads — an integer from -9223372036854775808 to 18446744073709551615, or a decimal; an id that long is text: write it in quotes"
+        );
+        assert!(!e.msg.contains("YAML"));
+    }
+
+    #[test]
+    fn a_use_chain_deeper_than_the_cap_is_refused_at_the_use_that_goes_too_deep() {
+        let files: Vec<(String, String)> = (0..MAX_USE_DEPTH + 6).map(|n| (format!("p{}.satz", n), format!("pack p{}\n\nuse \"p{}.satz\"\n", n, n + 1))).collect();
+        let load = |p: &str| files.iter().find(|(n, _)| n == p).map(|(_, s)| s.clone()).ok_or_else(|| format!("no such file {}", p));
+        // the walks that read params and questions without a schema hold the cap
+        let estate = format!("{}use \"p0.satz\"\n", HEAD);
+        let questions = estate_questions("main.satz", &estate, &load).map(|_| ()).expect_err("the questions walk stops");
+        let params = estate_params("main.satz", &estate, &load).map(|_| ()).expect_err("the params walk stops");
+        for e in [questions, params] {
+            assert!(e.msg.contains(&format!("`use` nested more than {} files deep", MAX_USE_DEPTH)), "{}", e.msg);
+            assert_eq!(e.line, 3, "the line of the `use`, in the file that holds it: {}", e);
+            assert!(e.file.starts_with('p') && e.msg.starts_with(&format!("use \"p{}.satz\"", MAX_USE_DEPTH)), "{}", e);
+        }
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_into_a_string_is_named_by_its_kind() {
+        let e = refused("google_folder {\n  f {\n    display_name = \"x {rules}\"\n  }\n}\n", &[]);
+        assert_eq!(e.msg, "param 'rules' is not a scalar (a list) — cannot interpolate");
     }
 }

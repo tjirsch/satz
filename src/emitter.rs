@@ -684,9 +684,11 @@ pub(crate) fn emit(folded: &Folded, ctx: &EmitCtx) -> Result<EmitOut, String> {
     for b in &blocks {
         if let Some(a) = block_address(b) {
             if !seen.insert(a.clone()) {
+                let sites: Vec<String> = origins.iter().filter(|(o, _, _)| *o == a).map(|(_, f, l)| format!("{}:{}", f, l)).collect();
                 return Err(format!(
-                    "two resources write the same address `{}` — one would silently overwrite the other in main.tf",
-                    a
+                    "two resources write the same address `{}` ({}) — one would silently overwrite the other in main.tf",
+                    a,
+                    sites.join(" and ")
                 ));
             }
         }
@@ -842,7 +844,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                 let pick = |k: &str| view.and_then(|m| m.get(serde_yaml::Value::String(k.into()))).or_else(|| attrs.get(serde_yaml::Value::String(k.into())));
                 // a folder that states no name (or a null one) is named by its label
                 let display_name = match pick("display_name") {
-                    Some(v) => crate::emit_shared::render_value(v, &|_| None)
+                    Some(v) => crate::emit_shared::render_value(v)
                         .map_err(|e| refused(format!("`display_name`: {}", e)))?
                         .unwrap_or_else(|| hcl::Expression::from(addr.label.clone())),
                     None => hcl::Expression::from(addr.label.clone()),
@@ -871,7 +873,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     // this estate declares, by reference — which is how a pack creates a
                     // folder under one the estate names in a param (ADR 0085)
                     (None, Some(p)) => match pick("parent") {
-                        Some(v) if view.is_some() => crate::emit_shared::render_value(v, &|_| None)
+                        Some(v) if view.is_some() => crate::emit_shared::render_value(v)
                             .map_err(|e| refused(format!("`parent`: {}", e)))?
                             .unwrap_or_else(|| folder_parent_expr(p)),
                         _ => folder_parent_expr(p),
@@ -901,7 +903,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     Some(&alias),
                     pick("labels"),
                     match attrs.get(serde_yaml::Value::String("lifecycle".into())) {
-                        Some(v) => crate::emit_shared::lifecycle_block(v, &|_| None).map_err(refused)?,
+                        Some(v) => crate::emit_shared::lifecycle_block(v).map_err(refused)?,
                         None => None,
                     },
                     &extra,
@@ -943,7 +945,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     let cond = edge_condition(&e)?;
                     let label = crate::emit_shared::iam_member_label(&e.member, &e.role, cond.as_ref(), "");
                     let cond_block = match cond.as_ref() {
-                        Some(cv) => crate::emit_shared::render_block("condition", cv, None, &|_| None).map_err(refused)?,
+                        Some(cv) => crate::emit_shared::render_block("condition", cv, None).map_err(refused)?,
                         None => None,
                     };
                     blocks.push(crate::emit_shared::iam_member_block(
@@ -983,7 +985,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     );
                 };
                 let billing_expr = match pin_entity.and_then(|e| e.rendering.as_ref()).and_then(|r| r.attrs.as_ref()) {
-                    Some(v) if rendered && pinned.is_some() => crate::emit_shared::render_value(v, &|_| None)
+                    Some(v) if rendered && pinned.is_some() => crate::emit_shared::render_value(v)
                         .map_err(|e| format!("`billing_account_id`: {}", e))?
                         .unwrap_or_else(|| crate::emit_shared::string_to_hcl_expr(billing_id)),
                     _ => crate::emit_shared::string_to_hcl_expr(billing_id),
@@ -992,7 +994,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     let cond = edge_condition(&e)?;
                     let label = crate::emit_shared::iam_member_label(&e.member, &e.role, cond.as_ref(), "");
                     let cond_block = match cond.as_ref() {
-                        Some(cv) => crate::emit_shared::render_block("condition", cv, None, &|_| None).map_err(refused)?,
+                        Some(cv) => crate::emit_shared::render_block("condition", cv, None).map_err(refused)?,
                         None => None,
                     };
                     blocks.push(crate::emit_shared::iam_member_block(
@@ -1064,7 +1066,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     let cond = edge_condition(&e)?;
                     let label = crate::emit_shared::iam_member_label(&e.member, &e.role, cond.as_ref(), scope_key);
                     let cond_block = match cond.as_ref() {
-                        Some(cv) => crate::emit_shared::render_block("condition", cv, None, &|_| None).map_err(refused)?,
+                        Some(cv) => crate::emit_shared::render_block("condition", cv, None).map_err(refused)?,
                         None => None,
                     };
                     blocks.push(crate::emit_shared::iam_member_block(
@@ -1099,7 +1101,6 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     schema,
                     &rc,
                     Some(&alias),
-                    &|_| None,
                 )
                 .map_err(|e| refused(e.to_string()))?;
                 if let Some(id) = import_id {
@@ -1211,7 +1212,7 @@ fn emit_project(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "has no project_id".to_string())?;
     let resource_name = addr.label.replace('-', "_");
-    let render = |k: &str, v: &serde_yaml::Value| crate::emit_shared::render_value(v, &|_| None).map_err(|e| format!("`{}`: {}", k, e));
+    let render = |k: &str, v: &serde_yaml::Value| crate::emit_shared::render_value(v).map_err(|e| format!("`{}`: {}", k, e));
     let written = |k: &str| match pick(k) {
         Some(v) => render(k, v),
         None => Ok(None),
@@ -1287,7 +1288,7 @@ fn emit_project(
         let is_block = matches!(v, serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_))
             && !matches!(k, "labels" | "metadata" | "annotations");
         if is_block {
-            if let Some(nb) = crate::emit_shared::render_block(k, w, None, &|_| None)? {
+            if let Some(nb) = crate::emit_shared::render_block(k, w, None)? {
                 b = b.add_block(nb);
             }
         } else if let Some(val) = render(k, w)? {
@@ -1308,7 +1309,7 @@ fn emit_project(
         b = b.add_attribute(hcl::Attribute::new("auto_create_network", hcl::Expression::Bool(false)));
     }
     if let Some(v) = get("lifecycle") {
-        if let Some(lc) = crate::emit_shared::lifecycle_block(v, &|_| None)? {
+        if let Some(lc) = crate::emit_shared::lifecycle_block(v)? {
             b = b.add_block(lc);
         }
     }
@@ -1327,7 +1328,6 @@ fn emit_project(
                 &service,
                 service_attrs,
                 Some(&alias_for(path)),
-                &|_| None,
             )?);
             if let Some(v) = service_attrs.and_then(|m| m.get(serde_yaml::Value::String("import-id".into()))) {
                 let id = crate::emit_shared::import_id_text(v).map_err(|e| format!("service `{}`: {}", service, e))?;
@@ -1415,7 +1415,7 @@ fn google_provider_region(
         return Ok(None);
     }
     let written = view.and_then(google).unwrap_or(real);
-    crate::emit_shared::render_value(&written, &|_| None).map_err(|e| format!("provider `google`, `region`: {}", e))
+    crate::emit_shared::render_value(&written).map_err(|e| format!("provider `google`, `region`: {}", e))
 }
 
 /// providers.tf from the estate config + folded projects: terraform block
@@ -1469,7 +1469,7 @@ pub(crate) fn emit_providers(
                             if let serde_yaml::Value::Mapping(c_map) = be_config {
                                 for (ck, cv) in c_map {
                                     let Some(cks) = ck.as_str() else { continue };
-                                    if let Some(cval) = crate::emit_shared::render_value(cv, &|_| None)
+                                    if let Some(cval) = crate::emit_shared::render_value(cv)
                                         .map_err(|e| format!("terraform: backend \"{}\", `{}`: {}", be_type_str, cks, e))?
                                     {
                                         if cks == "impersonate_service_account" {
@@ -1502,10 +1502,10 @@ pub(crate) fn emit_providers(
                 }
             } else if k_str == "required_providers" {
                 has_required_providers = true;
-                if let Some(rp_block) = crate::emit_shared::render_block("required_providers", v, None, &|_| None).map_err(|e| format!("terraform: {}", e))? {
+                if let Some(rp_block) = crate::emit_shared::render_block("required_providers", v, None).map_err(|e| format!("terraform: {}", e))? {
                     tf_block = tf_block.add_block(rp_block);
                 }
-            } else if let Some(val) = crate::emit_shared::render_value(v, &|_| None).map_err(|e| format!("terraform: `{}`: {}", k_str, e))? {
+            } else if let Some(val) = crate::emit_shared::render_value(v).map_err(|e| format!("terraform: `{}`: {}", k_str, e))? {
                 tf_block = tf_block.add_attribute((k_str, val));
             }
         }
@@ -1539,12 +1539,12 @@ pub(crate) fn emit_providers(
                     for (i, item) in seq.iter().enumerate() {
                         if let serde_yaml::Value::Mapping(m) = item {
                             let view = p_view.and_then(|v| v.as_sequence()).and_then(|s| s.get(i)).and_then(|v| v.as_mapping());
-                            blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, view, &deps, &|_| None)?);
+                            blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, view, &deps)?);
                         }
                     }
                 }
                 serde_yaml::Value::Mapping(m) => {
-                    blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, p_view.and_then(|v| v.as_mapping()), &deps, &|_| None)?);
+                    blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, p_view.and_then(|v| v.as_mapping()), &deps)?);
                 }
                 _ => {}
             }
@@ -1562,7 +1562,7 @@ pub(crate) fn emit_providers(
                 if let Some(pid) = m.get(&key).and_then(|v| v.as_str()) {
                     let written = e.rendering.as_ref().filter(|_| rendered).and_then(|r| r.attrs.as_ref()).and_then(|v| v.as_mapping()).and_then(|v| v.get(&key));
                     let project = match written.map(static_rooted) {
-                        Some(v) => crate::emit_shared::render_value(&v, &|_| None).map_err(|e| format!("google_project.{}: `project_id`: {}", addr.label, e))?,
+                        Some(v) => crate::emit_shared::render_value(&v).map_err(|e| format!("google_project.{}: `project_id`: {}", addr.label, e))?,
                         None => None,
                     }
                     .unwrap_or_else(|| hcl::Expression::from(pid.to_string()));
@@ -1726,7 +1726,7 @@ fn reference_value(v: &serde_yaml::Value) -> Result<Option<hcl::Expression>, Str
             }
             hcl::Expression::Object(object)
         }
-        other => return crate::emit_shared::render_value(other, &|_| None),
+        other => return crate::emit_shared::render_value(other),
     }))
 }
 
@@ -1742,7 +1742,7 @@ pub(crate) fn emit_tfvars(env: &Env, inputs: &[satz_core::pipeline::DeclaredInpu
             serde_yaml::Value::Bool(b) => b.to_string(),
             // Lists/maps must be HCL, never YAML — the walk rendered these
             // through the expression layer too.
-            other => match crate::emit_shared::render_value(other, &|_| None).map_err(|e| format!("param `{}`: {}", name, e))? {
+            other => match crate::emit_shared::render_value(other).map_err(|e| format!("param `{}`: {}", name, e))? {
                 Some(expr) => expr.to_string(),
                 None => continue,
             },

@@ -2093,14 +2093,14 @@ what switches it off afterwards. No command writes the `when`.
 
 ### When a release moves a pack
 
-A `use` of a path the library moved is **refused**, naming the file and the line, the
-path the pack lives at now and the edit. The old file is still in the estate's
-`presets/`, so following it would transpile a copy nothing updates again, at the version
-it had when the library moved it. No command rewrites the line or moves the files
-beside it: the steps are in [Breaking changes](../presets/CHANGELOG.md#breaking-changes).
-The old path is on the library's list of dropped files, so once the estate's `use`
-names the new path, `merge-presets` removes the copy at the old one and its
-`.diff.satz`, and keeps a `.local.satz` there (see
+A pack the library moved lives at its new path, and the release's entry under
+[Breaking changes](../presets/CHANGELOG.md#breaking-changes) names the `use` line to
+edit. No command rewrites the line or moves the files beside it. The old path is on the
+library's list of dropped files, so an estate whose `use` still names it is treated as
+any estate that uses a dropped file: `check-presets` reports `DROPPED [included]` and
+exits non-zero, and `merge-presets` forks the copy to `X.local.satz` and repoints the
+estate. Once the estate's `use` names the new path, `merge-presets` removes the copy at
+the old one and its `.diff.satz`, and keeps a `.local.satz` there (see
 [When the library drops a file](#when-the-library-drops-a-file)).
 
 ### Is it stale, or edited?
