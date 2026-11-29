@@ -84,7 +84,7 @@ pub(crate) fn group_block(
     customer_domain: &str,
     provider_alias: Option<&str>,
     lifecycle_block: Option<hcl::Block>,
-) -> hcl::Block {
+) -> Result<hcl::Block, String> {
     let resource_name = group_resource_label(group_name);
     let mut builder =
         hcl::Block::builder("resource").add_label("google_cloud_identity_group").add_label(resource_name);
@@ -95,7 +95,7 @@ pub(crate) fn group_block(
         }
     }
 
-    let email = group_email(group_name, attrs, customer_domain);
+    let email = group_email(group_name, attrs, customer_domain)?;
     builder = builder
         .add_block(hcl::Block::builder("group_key").add_attribute(("id", email)).build())
         .add_attribute(("parent", format!("customers/{}", customer_id)));
@@ -105,28 +105,26 @@ pub(crate) fn group_block(
     labels.insert("cloudidentity.googleapis.com/groups.security".to_string(), hcl::Value::from(""));
     builder = builder.add_attribute(("labels", hcl::Value::from(labels)));
 
-    if let Some(dn) =
-        attrs.get(serde_yaml::Value::String("display_name".to_string())).and_then(|v| v.as_str())
-    {
-        builder = builder.add_attribute(("display_name", dn.to_owned()));
-    } else {
-        builder = builder.add_attribute(("display_name", group_name.to_owned()));
+    // Text is written as the literal it is; a value in another form is written as that
+    // form, never replaced. A group that states no name (or a null one) is named by its
+    // label, and one that states no `initial_group_config` is created `EMPTY`.
+    let stated = |k: &str| -> Result<Option<hcl::Expression>, String> {
+        match attrs.get(serde_yaml::Value::String(k.to_string())) {
+            Some(serde_yaml::Value::String(s)) => Ok(Some(hcl::Expression::from(s.clone()))),
+            Some(v) => render_value(v).map_err(|e| format!("`{}`: {}", k, e)),
+            None => Ok(None),
+        }
+    };
+    builder = builder.add_attribute(("display_name", stated("display_name")?.unwrap_or_else(|| hcl::Expression::from(group_name.to_owned()))));
+    if let Some(desc) = stated("description")? {
+        builder = builder.add_attribute(("description", desc));
     }
-    if let Some(desc) =
-        attrs.get(serde_yaml::Value::String("description".to_string())).and_then(|v| v.as_str())
-    {
-        builder = builder.add_attribute(("description", desc.to_owned()));
-    }
-    let igc = attrs
-        .get(serde_yaml::Value::String("initial_group_config".to_string()))
-        .and_then(|v| v.as_str())
-        .unwrap_or("EMPTY");
-    builder = builder.add_attribute(("initial_group_config", igc.to_owned()));
+    builder = builder.add_attribute(("initial_group_config", stated("initial_group_config")?.unwrap_or_else(|| hcl::Expression::from("EMPTY"))));
 
     if let Some(lc) = lifecycle_block {
         builder = builder.add_block(lc);
     }
-    builder.build()
+    Ok(builder.build())
 }
 
 /// A group's `lifecycle` block, always ignoring `initial_group_config`: it is a
@@ -134,10 +132,11 @@ pub(crate) fn group_block(
 /// ADOPTED group plans as "must be replaced" — destroyed and recreated, with
 /// its memberships (live-run F15). Merged with whatever lifecycle the block
 /// declares; `ignore_changes = all` is left alone.
-pub(crate) fn group_lifecycle(attrs: &serde_yaml::Mapping) -> Result<Option<hcl::Block>, String> {
+pub(crate) fn group_lifecycle(attrs: &serde_yaml::Mapping) -> Result<hcl::Block, String> {
     let mut lc = match attrs.get(serde_yaml::Value::String("lifecycle".into())) {
         Some(serde_yaml::Value::Mapping(m)) => m.clone(),
-        _ => serde_yaml::Mapping::new(),
+        Some(other) => return Err(not_a_lifecycle(other)),
+        None => serde_yaml::Mapping::new(),
     };
     let key = serde_yaml::Value::String("ignore_changes".into());
     let igc = serde_yaml::Value::String("initial_group_config".into());
@@ -147,8 +146,9 @@ pub(crate) fn group_lifecycle(attrs: &serde_yaml::Mapping) -> Result<Option<hcl:
                 seq.push(igc);
             }
         }
-        Some(serde_yaml::Value::String(_)) => {}
-        _ => {
+        // `all`, or a form `lifecycle_block` refuses: left as written
+        Some(_) => {}
+        None => {
             lc.insert(key, serde_yaml::Value::Sequence(vec![igc]));
         }
     }
@@ -183,6 +183,12 @@ pub(crate) fn folder_block(
             builder = builder.add_attribute(("provider", expr));
         }
     }
+    // `labels` that is not a map of them — a reference to one — is written as it stands
+    if let Some(other) = labels.filter(|v| !v.is_mapping()) {
+        if let Some(expr) = render_value(other).map_err(|e| format!("`labels`: {}", e))? {
+            builder = builder.add_attribute(("labels", expr));
+        }
+    }
     if let Some(serde_yaml::Value::Mapping(labels_map)) = labels {
         let mut sorted: Vec<(&str, hcl::Expression)> = Vec::new();
         for (k, v) in labels_map {
@@ -210,6 +216,17 @@ pub(crate) fn folder_block(
 /// writes nothing. A value that has no HCL form is an error, never an attribute left
 /// out: the caller names the attribute and the line.
 pub(crate) fn render_value(v: &serde_yaml::Value) -> Result<Option<hcl::Expression>, String> {
+    render_with(v, string_to_hcl_expr)
+}
+
+/// A value as `terraform.tfvars` holds it: `render_value` with every text literal. A
+/// variable's value is read as no template, so a `${…}` in it is the characters, written
+/// `$${…}`.
+pub(crate) fn literal_value(v: &serde_yaml::Value) -> Result<Option<hcl::Expression>, String> {
+    render_with(v, literal_expr)
+}
+
+fn render_with(v: &serde_yaml::Value, text: fn(&str) -> hcl::Expression) -> Result<Option<hcl::Expression>, String> {
     Ok(Some(match v {
         serde_yaml::Value::Null => return Ok(None),
         serde_yaml::Value::Tagged(tagged) if tagged.tag == "!expr" => match &tagged.value {
@@ -219,7 +236,7 @@ pub(crate) fn render_value(v: &serde_yaml::Value) -> Result<Option<hcl::Expressi
             other => return Err(format!("an expression is text, got {}", shown(other))),
         },
         serde_yaml::Value::Tagged(tagged) => return Err(format!("a value tagged `{}` has no HCL form", tagged.tag)),
-        serde_yaml::Value::String(s) => string_to_hcl_expr(s),
+        serde_yaml::Value::String(s) => text(s),
         serde_yaml::Value::Bool(b) => hcl::Expression::from(*b),
         serde_yaml::Value::Number(n) => {
             if let Some(i) = n.as_i64() {
@@ -236,7 +253,7 @@ pub(crate) fn render_value(v: &serde_yaml::Value) -> Result<Option<hcl::Expressi
         serde_yaml::Value::Sequence(seq) => {
             let mut exprs: Vec<hcl::Expression> = Vec::with_capacity(seq.len());
             for item in seq {
-                if let Some(expr) = render_value(item)? {
+                if let Some(expr) = render_with(item, text)? {
                     exprs.push(expr);
                 }
             }
@@ -246,7 +263,7 @@ pub(crate) fn render_value(v: &serde_yaml::Value) -> Result<Option<hcl::Expressi
             let mut hcl_obj = hcl::Object::new();
             for (mk, mv) in map {
                 if let serde_yaml::Value::String(mks) = mk {
-                    if let Some(mve) = render_value(mv).map_err(|e| format!("`{}`: {}", mks, e))? {
+                    if let Some(mve) = render_with(mv, text).map_err(|e| format!("`{}`: {}", mks, e))? {
                         hcl_obj.insert(hcl::ObjectKey::from(mks.clone()), mve);
                     }
                 }
@@ -273,10 +290,20 @@ fn one_line(text: &str) -> String {
 pub(crate) fn text_of<'a>(what: &str, v: &'a serde_yaml::Value) -> Result<&'a str, String> {
     match v {
         serde_yaml::Value::String(s) => Ok(s),
-        serde_yaml::Value::Number(n) => Err(format!("`{}` is text, got the number {}", what, n)),
-        serde_yaml::Value::Sequence(_) => Err(format!("`{}` is text, got a list", what)),
-        serde_yaml::Value::Mapping(_) => Err(format!("`{}` is text, got a block", what)),
-        other => Err(format!("`{}` is text, got {}", what, shown(other))),
+        other => Err(format!("`{}` is text, got {}", what, got(other))),
+    }
+}
+
+/// What was written where another form is taken, as a message says it after `got`:
+/// `the number 5`, `a list`, `a block`, `the text "x"`, `true`.
+pub(crate) fn got(v: &serde_yaml::Value) -> String {
+    match v {
+        serde_yaml::Value::String(s) => format!("the text \"{}\"", s),
+        serde_yaml::Value::Number(n) => format!("the number {}", n),
+        serde_yaml::Value::Sequence(_) => "a list".to_string(),
+        serde_yaml::Value::Mapping(_) => "a block".to_string(),
+        serde_yaml::Value::Null => "nothing".to_string(),
+        other => shown(other),
     }
 }
 
@@ -285,62 +312,106 @@ pub(crate) fn import_id_text(v: &serde_yaml::Value) -> Result<&str, String> {
     text_of("\"import-id\"", v).map_err(|e| format!("{} — an import id is written in quotes", e))
 }
 
-/// YAML mapping → HCL block, schema-aware nesting with the walk's exact
-/// no-schema heuristic. Extracted verbatim from `yaml_to_hcl_block`.
+/// Whether a value under a key no schema describes is written as nested blocks: an
+/// object, or a list of objects — a repeated block — and never `labels`, `metadata` or
+/// `annotations`, which are maps. A list holding anything else is the list it is. An empty
+/// list is no block and writes nothing.
+pub(crate) fn block_by_form(key: &str, v: &serde_yaml::Value) -> bool {
+    let nested = match v {
+        serde_yaml::Value::Mapping(_) => true,
+        serde_yaml::Value::Sequence(items) => items.iter().all(|i| i.is_mapping()),
+        _ => false,
+    };
+    nested && !matches!(key, "labels" | "metadata" | "annotations")
+}
+
+/// The blocks one key in block position writes: one for an object, one per object of a
+/// list — a repeated block — and none for a null. Anything else was written where a block
+/// stands and is refused, never left out.
+pub(crate) fn render_blocks(
+    name: &str,
+    v: &serde_yaml::Value,
+    schema: Option<&crate::schema::BlockSchema>,
+) -> Result<Vec<hcl::Block>, String> {
+    match v {
+        serde_yaml::Value::Null => Ok(Vec::new()),
+        serde_yaml::Value::Sequence(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                if !item.is_mapping() {
+                    return Err(format!(
+                        "`{}` is a block, and a list on it holds one object `{{ … }}` per block — got {} in the list",
+                        name,
+                        got(item)
+                    ));
+                }
+                out.push(render_block(name, item, schema)?);
+            }
+            Ok(out)
+        }
+        other => Ok(vec![render_block(name, other, schema)?]),
+    }
+}
+
+/// The id an `"import-id"` adopts under, or `None` for the empty id, which adopts
+/// nothing: a pack that writes one from a list entry (`"import-id" = each.import_id`,
+/// defaulted to `""`) creates the entries that name none.
+pub(crate) fn adopted_id(v: &serde_yaml::Value) -> Result<Option<&str>, String> {
+    Ok(Some(import_id_text(v)?).filter(|id| !id.is_empty()))
+}
+
+/// YAML mapping → HCL block: a key is a nested block where the schema declares one, and
+/// by its form (`block_by_form`) where no schema describes the block. A value that is no
+/// object is refused.
 pub(crate) fn render_block(
     name: &str,
     v: &serde_yaml::Value,
     schema: Option<&crate::schema::BlockSchema>,
-) -> Result<Option<hcl::Block>, String> {
-    if let serde_yaml::Value::Mapping(map) = v {
-        let mut builder = hcl::Block::builder(name);
-        for (bk, bv) in map {
-            if let serde_yaml::Value::String(bks) = bk {
-                let is_nested_block = if let Some(s) = schema {
-                    s.block_types.contains_key(bks)
-                } else {
-                    // Heuristic if no schema
-                    matches!(bv, serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_))
-                        && !matches!(bks.as_str(), "labels" | "metadata" | "annotations")
-                };
-
-                if is_nested_block {
-                    let nested_schema = schema.and_then(|s| s.block_types.get(bks).map(|bts| &bts.block));
-                    if let serde_yaml::Value::Sequence(seq) = bv {
-                        for item in seq {
-                            if let Some(nb) = render_block(bks, item, nested_schema)? {
-                                builder = builder.add_block(nb);
-                            }
-                        }
-                    } else if let Some(nb) = render_block(bks, bv, nested_schema)? {
-                        builder = builder.add_block(nb);
-                    }
-                } else if let Some(val) = render_value(bv).map_err(|e| format!("`{}.{}`: {}", name, bks, e))? {
-                    builder = builder.add_attribute((bks.as_str(), val));
-                }
+) -> Result<hcl::Block, String> {
+    let serde_yaml::Value::Mapping(map) = v else {
+        return Err(format!("`{}` is a block, written `{} {{ … }}` — got {}", name, name, got(v)));
+    };
+    let mut builder = hcl::Block::builder(name);
+    for (bk, bv) in map {
+        // a key is text: the parser reads no other
+        let serde_yaml::Value::String(bks) = bk else { continue };
+        let is_nested_block = match schema {
+            Some(s) => s.block_types.contains_key(bks),
+            None => block_by_form(bks, bv),
+        };
+        if is_nested_block {
+            let nested_schema = schema.and_then(|s| s.block_types.get(bks).map(|bts| &bts.block));
+            for nb in render_blocks(bks, bv, nested_schema).map_err(|e| format!("`{}`: {}", name, e))? {
+                builder = builder.add_block(nb);
             }
+        } else if let Some(val) = render_value(bv).map_err(|e| format!("`{}.{}`: {}", name, bks, e))? {
+            builder = builder.add_attribute((bks.as_str(), val));
         }
-        Ok(Some(builder.build()))
-    } else {
-        Ok(None)
     }
+    Ok(builder.build())
 }
 
 /// Bare traversal expression (`google_project.x.project_id`) — the walk builds
 /// these via `parse_hcl_expr`'s dotted-path branch; same construction here.
+///
+/// A segment of digits is an index (`google_compute_instance.x.network_interface.0.name`).
+/// A path with a segment that is neither a name nor an index is no traversal, and is
+/// written as the text it is — every segment is written or none is.
 pub(crate) fn traversal_expr(path: &str) -> hcl::Expression {
-    let parts: Vec<&str> = path.split('.').collect();
-    if let Ok(var) = hcl::Variable::new(parts[0]) {
-        let mut operators = Vec::new();
-        for part in &parts[1..] {
-            if let Ok(ident) = hcl::Identifier::new(*part) {
-                operators.push(hcl::TraversalOperator::GetAttr(ident));
-            }
+    let text = || hcl::Expression::from(path.to_string());
+    let mut parts = path.split('.');
+    let Some(Ok(var)) = parts.next().map(hcl::Variable::new) else { return text() };
+    let mut operators = Vec::new();
+    for part in parts {
+        if let Ok(ident) = hcl::Identifier::new(part) {
+            operators.push(hcl::TraversalOperator::GetAttr(ident));
+        } else if let Ok(index) = part.parse::<u64>() {
+            operators.push(hcl::TraversalOperator::LegacyIndex(index));
+        } else {
+            return text();
         }
-        hcl::Expression::from(hcl::Traversal { expr: hcl::Expression::Variable(var), operators })
-    } else {
-        hcl::Expression::from(path.to_string())
     }
+    hcl::Expression::from(hcl::Traversal { expr: hcl::Expression::Variable(var), operators })
 }
 
 /// One `google_project_service` block: project reference, service, optional
@@ -436,43 +507,57 @@ pub(crate) fn provider_ref_expr(s: &str) -> hcl::Expression {
     }
 }
 
-/// Terraform `lifecycle` meta-argument block (bare identifiers for
-/// ignore_changes/replace_triggered_by). Extracted verbatim from the walk.
-pub(crate) fn lifecycle_block(v: &serde_yaml::Value) -> Result<Option<hcl::Block>, String> {
-    let serde_yaml::Value::Mapping(lc_map) = v else { return Ok(None); };
+/// What `lifecycle` holding anything but a block is refused with.
+fn not_a_lifecycle(v: &serde_yaml::Value) -> String {
+    format!("`lifecycle` is a block, written `lifecycle {{ … }}` — got {}", got(v))
+}
+
+/// One entry of `ignore_changes` or `replace_triggered_by`: an attribute name or a
+/// reference, written bare.
+fn lifecycle_reference(key: &str, v: &serde_yaml::Value) -> Result<hcl::Expression, String> {
+    let takes = "an entry is an attribute name or a reference in quotes (\"labels\", \"google_folder.x.name\")";
+    let serde_yaml::Value::String(s) = v else {
+        return Err(format!("`lifecycle.{}`: {} — got {}", key, takes, got(v)));
+    };
+    s.parse::<hcl::Expression>().map_err(|e| format!("`lifecycle.{}`: {} — `{}` is neither: {}", key, takes, s, one_line(&e.to_string())))
+}
+
+/// Terraform's `lifecycle` meta-argument block: `ignore_changes` and
+/// `replace_triggered_by` as bare names and references — a list of them, or one word
+/// (`ignore_changes = "all"`) — every other argument as its value. Each form it does not
+/// take is refused; nothing the estate wrote is left out.
+pub(crate) fn lifecycle_block(v: &serde_yaml::Value) -> Result<hcl::Block, String> {
+    let serde_yaml::Value::Mapping(lc_map) = v else { return Err(not_a_lifecycle(v)) };
     let mut lc_builder = hcl::Block::builder("lifecycle");
     for (lk, lv) in lc_map {
-        if let serde_yaml::Value::String(lks) = lk {
-            match lks.as_str() {
-                "ignore_changes" | "replace_triggered_by" => {
-                    match lv {
-                        serde_yaml::Value::Sequence(seq) => {
-                            let exprs: Vec<hcl::Expression> = seq
-                                .iter()
-                                .filter_map(|item| item.as_str())
-                                .filter_map(|s| s.parse::<hcl::Expression>().ok())
-                                .collect();
-                            lc_builder = lc_builder.add_attribute((lks.as_str(), hcl::Expression::Array(exprs)));
-                        }
-                        // Scalar form, e.g. `ignore_changes: all` -> bare keyword.
-                        serde_yaml::Value::String(s) => {
-                            if let Ok(expr) = s.parse::<hcl::Expression>() {
-                                lc_builder = lc_builder.add_attribute((lks.as_str(), expr));
-                            }
-                        }
-                        _ => {}
-                    }
+        // a key is text: the parser reads no other
+        let serde_yaml::Value::String(lks) = lk else { continue };
+        match lks.as_str() {
+            "ignore_changes" | "replace_triggered_by" => match lv {
+                serde_yaml::Value::Sequence(seq) => {
+                    let exprs = seq.iter().map(|item| lifecycle_reference(lks, item)).collect::<Result<Vec<_>, _>>()?;
+                    lc_builder = lc_builder.add_attribute((lks.as_str(), hcl::Expression::Array(exprs)));
                 }
-                // create_before_destroy, prevent_destroy, etc.
-                _ => {
-                    if let Some(val) = render_value(lv).map_err(|e| format!("`lifecycle.{}`: {}", lks, e))? {
-                        lc_builder = lc_builder.add_attribute((lks.as_str(), val));
-                    }
+                serde_yaml::Value::String(_) => {
+                    lc_builder = lc_builder.add_attribute((lks.as_str(), lifecycle_reference(lks, lv)?));
+                }
+                other => {
+                    return Err(format!(
+                        "`lifecycle.{}` is a list of attribute names or references in quotes, or one word (\"all\") — got {}",
+                        lks,
+                        got(other)
+                    ))
+                }
+            },
+            // create_before_destroy, prevent_destroy, etc.
+            _ => {
+                if let Some(val) = render_value(lv).map_err(|e| format!("`lifecycle.{}`: {}", lks, e))? {
+                    lc_builder = lc_builder.add_attribute((lks.as_str(), val));
                 }
             }
         }
     }
-    Ok(Some(lc_builder.build()))
+    Ok(lc_builder.build())
 }
 
 /// The generic resource emission: context inheritance (schema-driven narrowest
@@ -505,7 +590,7 @@ provider_alias: Option<&str>,
     let mut final_attrs = attrs.clone();
 
     let import_id = match final_attrs.remove(serde_yaml::Value::String("import-id".to_string())) {
-        Some(v) => Some(import_id_text(&v)?.to_string()),
+        Some(v) => adopted_id(&v)?.map(str::to_string),
         None => None,
     };
 
@@ -680,65 +765,56 @@ provider_alias: Option<&str>,
                         }
 
                         for rule in rules_seq {
-                            if let serde_yaml::Value::Mapping(rule_map) = rule {
-                                let mut rule_builder = hcl::Block::builder("rules");
-                                for (rk, rv) in rule_map {
-                                    if let serde_yaml::Value::String(rks) = rk {
-                                        if rks == "parameters" {
-                                            // Parameters must be a JSON string. If the user provided
-                                            // a structured YAML value, JSON-encode it. If it's already
-                                            // a string, pass it through unchanged.
-                                            match rv {
-                                                serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_) => {
-                                                    if let Ok(json_str) = serde_json::to_string(rv) {
-                                                        rule_builder = rule_builder.add_attribute((
-                                                            "parameters",
-                                                            hcl::Value::from(json_str),
-                                                        ));
-                                                    }
-                                                }
-                                                _ => {
-                                                    if let Some(val) = render_value(rv).map_err(|e| format!("`{}.rules.parameters`: {}", k_str, e))? {
-                                                        rule_builder = rule_builder.add_attribute((
-                                                            "parameters",
-                                                            val,
-                                                        ));
-                                                    }
-                                                }
+                            let serde_yaml::Value::Mapping(rule_map) = rule else {
+                                return Err(format!("`{}.rules`: a rule is an object `{{ … }}` — got {}", k_str, got(rule)).into());
+                            };
+                            let mut rule_builder = hcl::Block::builder("rules");
+                            for (rk, rv) in rule_map {
+                                // a key is text: the parser reads no other
+                                let serde_yaml::Value::String(rks) = rk else { continue };
+                                match rks.as_str() {
+                                    // Parameters are a JSON string: a structured value is
+                                    // JSON-encoded, text is written as it is.
+                                    "parameters" => match rv {
+                                        serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_) => {
+                                            let json_str = serde_json::to_string(rv)
+                                                .map_err(|e| format!("`{}.rules.parameters` has no JSON form: {}", k_str, e))?;
+                                            rule_builder = rule_builder.add_attribute(("parameters", hcl::Value::from(json_str)));
+                                        }
+                                        _ => {
+                                            if let Some(val) = render_value(rv).map_err(|e| format!("`{}.rules.parameters`: {}", k_str, e))? {
+                                                rule_builder = rule_builder.add_attribute(("parameters", val));
                                             }
-                                        } else if rks == "values" {
-                                            // `values` is a nested block whose fields (like
-                                            // `allowed_values`, `denied_values`) must be
-                                            // attributes, not nested blocks.
-                                            if let serde_yaml::Value::Mapping(vmap) = rv {
-                                                let mut values_builder = hcl::Block::builder("values");
-                                                for (vk, vv) in vmap {
-                                                    if let serde_yaml::Value::String(vks) = vk {
-                                                        if let Some(val) = render_value(vv).map_err(|e| format!("`{}.rules.values.{}`: {}", k_str, vks, e))? {
-                                                            values_builder = values_builder.add_attribute((
-                                                                vks.as_str(),
-                                                                val,
-                                                            ));
-                                                        }
-                                                    }
-                                                }
-                                                rule_builder = rule_builder.add_block(values_builder.build());
+                                        }
+                                    },
+                                    // `values` is a nested block whose fields (`allowed_values`,
+                                    // `denied_values`) are attributes, not nested blocks.
+                                    "values" => {
+                                        let serde_yaml::Value::Mapping(vmap) = rv else {
+                                            return Err(format!("`{}.rules.values` is a block, written `values {{ … }}` — got {}", k_str, got(rv)).into());
+                                        };
+                                        let mut values_builder = hcl::Block::builder("values");
+                                        for (vk, vv) in vmap {
+                                            let serde_yaml::Value::String(vks) = vk else { continue };
+                                            if let Some(val) = render_value(vv).map_err(|e| format!("`{}.rules.values.{}`: {}", k_str, vks, e))? {
+                                                values_builder = values_builder.add_attribute((vks.as_str(), val));
                                             }
-                                        } else if rks == "condition" {
-                                            // `condition` remains a nested block with simple attributes.
-                                            if let Some(blk) = render_block(rks, rv, None)? {
-                                                rule_builder = rule_builder.add_block(blk);
-                                            }
-                                        } else if let Some(val) = render_value(rv).map_err(|e| format!("`{}.rules.{}`: {}", k_str, rks, e))? {
-                                            // Simple attributes like "enforce"
+                                        }
+                                        rule_builder = rule_builder.add_block(values_builder.build());
+                                    }
+                                    // `condition` is a nested block of simple attributes.
+                                    "condition" => {
+                                        rule_builder = rule_builder.add_block(render_block(rks, rv, None).map_err(|e| format!("`{}.rules`: {}", k_str, e))?);
+                                    }
+                                    // Simple attributes like "enforce"
+                                    _ => {
+                                        if let Some(val) = render_value(rv).map_err(|e| format!("`{}.rules.{}`: {}", k_str, rks, e))? {
                                             rule_builder = rule_builder.add_attribute((rks.as_str(), val));
-                                        } else if let Some(blk) = render_block(rks, rv, None)? {
-                                            rule_builder = rule_builder.add_block(blk);
                                         }
                                     }
                                 }
-                                spec_builder = spec_builder.add_block(rule_builder.build());
                             }
+                            spec_builder = spec_builder.add_block(rule_builder.build());
                         }
                         block_builder = block_builder.add_block(spec_builder.build());
                         continue; // Skip standard processing for spec
@@ -748,27 +824,18 @@ provider_alias: Option<&str>,
 
             // Special handling for the Terraform `lifecycle` meta-argument block.
             if k_str == "lifecycle" {
-                if let Some(lc_block) = lifecycle_block(v)? {
-                    block_builder = block_builder.add_block(lc_block);
-                    continue; // Skip standard processing for lifecycle
-                }
+                block_builder = block_builder.add_block(lifecycle_block(v)?);
+                continue;
             }
 
-            let is_block = if let Some(schema) = resource_schema {
-                schema.block.block_types.contains_key(k_str)
-            } else {
-                matches!(v, serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_)) && !matches!(k_str.as_str(), "labels" | "metadata" | "annotations")
+            let is_block = match resource_schema {
+                Some(schema) => schema.block.block_types.contains_key(k_str),
+                None => block_by_form(k_str, v),
             };
 
             if is_block {
                 let nested_schema = resource_schema.and_then(|s| s.block.block_types.get(k_str).map(|bts| &bts.block));
-                if let serde_yaml::Value::Sequence(seq) = v {
-                    for item in seq {
-                        if let Some(block) = render_block(k_str, item, nested_schema)? {
-                            block_builder = block_builder.add_block(block);
-                        }
-                    }
-                } else if let Some(block) = render_block(k_str, v, nested_schema)? {
+                for block in render_blocks(k_str, v, nested_schema)? {
                     block_builder = block_builder.add_block(block);
                 }
             } else if k_str == "provider" {
@@ -807,11 +874,11 @@ pub(crate) fn membership_blocks(
     group_name: &str,
     attrs: &serde_yaml::Mapping,
     provider_alias: Option<&str>,
-) -> Vec<hcl::Block> {
+) -> Result<Vec<hcl::Block>, String> {
     let resource_name = group_resource_label(group_name);
     let group_ref = format!("google_cloud_identity_group.{}.id", resource_name);
     let mut out = Vec::new();
-    for (member_raw, roles_set) in aggregate_group_members(attrs) {
+    for (member_raw, roles_set) in aggregate_group_members(attrs)? {
         let email = member_email(&member_raw);
         let membership_label = membership_resource_label(group_name, &member_raw);
         let mut mb = hcl::Block::builder("resource")
@@ -835,7 +902,7 @@ pub(crate) fn membership_blocks(
         }
         out.push(mb.build());
     }
-    out
+    Ok(out)
 }
 
 /// Google-provider injections: the central billing project,
@@ -973,18 +1040,19 @@ pub(crate) fn group_resource_address(yaml_key: &str) -> String {
 }
 
 /// The group's `group_key.id`: an explicit `id`, else an explicit `email`, else the YAML
-/// key at the customer's primary domain.
+/// key at the customer's primary domain. An `id` or `email` that is not text is refused:
+/// the address is what the group is.
 pub(crate) fn group_email(
     yaml_key: &str,
     attrs: &serde_yaml::Mapping,
     customer_domain: &str,
-) -> String {
-    attrs
-        .get(serde_yaml::Value::String("id".to_string()))
-        .or_else(|| attrs.get(serde_yaml::Value::String("email".to_string())))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("{}@{}", yaml_key, customer_domain))
+) -> Result<String, String> {
+    for key in ["id", "email"] {
+        if let Some(v) = attrs.get(serde_yaml::Value::String(key.to_string())) {
+            return text_of(key, v).map(str::to_string).map_err(|e| format!("{} — a group's address is written in quotes (\"team@example.com\")", e));
+        }
+    }
+    Ok(format!("{}@{}", yaml_key, customer_domain))
 }
 
 /// The YAML keys that contribute members, and the roles each implies.
@@ -996,48 +1064,65 @@ pub(crate) const GROUP_ROLE_KEYS: [(&str, &[&str]); 3] = [
 
 /// One entry of a group's `member` / `manager` / `owner` list: the raw member
 /// string (`user:a@example.com`), or an object `{ id = "user:a@…",
-/// "import-id" = "groups/<g>/memberships/<m>" }` when the membership is adopted.
-fn group_member_entry(v: &serde_yaml::Value) -> Option<(String, Option<String>)> {
+/// "import-id" = "groups/<g>/memberships/<m>" }` when the membership is adopted. An
+/// empty `"import-id"` adopts nothing. Any other entry is refused, naming the list.
+fn group_member_entry<'a>(key: &str, v: &'a serde_yaml::Value) -> Result<(&'a str, Option<&'a str>), String> {
+    let takes = "an entry is a member in quotes (\"user:a@example.com\") or an object `{ id = \"user:a@example.com\" \"import-id\" = \"…\" }`";
     match v {
-        serde_yaml::Value::String(s) => Some((s.clone(), None)),
+        serde_yaml::Value::String(s) => Ok((s, None)),
         serde_yaml::Value::Mapping(m) => {
-            let raw = m.get(serde_yaml::Value::String("id".into()))?.as_str()?.to_string();
-            let import_id = m
-                .get(serde_yaml::Value::String("import-id".into()))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            Some((raw, import_id))
+            let Some(id) = m.get(serde_yaml::Value::String("id".into())) else {
+                return Err(format!("`{}`: {} — this object has no `id`", key, takes));
+            };
+            let raw = text_of("id", id).map_err(|e| format!("`{}`: {} — {}", key, takes, e))?;
+            let import_id = match m.get(serde_yaml::Value::String("import-id".into())) {
+                Some(v) => adopted_id(v).map_err(|e| format!("`{}`: {}", key, e))?,
+                None => None,
+            };
+            Ok((raw, import_id))
         }
-        _ => None,
+        other => Err(format!("`{}`: {} — got {}", key, takes, got(other))),
     }
+}
+
+/// One member a group declares: the roles its list implies, the raw member string, and
+/// the id its membership is adopted under when the entry carries one.
+struct GroupMember<'a> {
+    roles: &'static [&'static str],
+    raw: &'a str,
+    import_id: Option<&'a str>,
+}
+
+/// The entries of a group's `member` / `manager` / `owner` lists: each a list of entries,
+/// or one member written without the brackets.
+fn group_member_entries(attrs: &serde_yaml::Mapping) -> Result<Vec<GroupMember<'_>>, String> {
+    let mut out = Vec::new();
+    for (key, roles) in GROUP_ROLE_KEYS {
+        let entries: &[serde_yaml::Value] = match attrs.get(serde_yaml::Value::String(key.to_string())) {
+            None => continue,
+            Some(serde_yaml::Value::Sequence(seq)) => seq,
+            Some(one @ serde_yaml::Value::String(_)) => std::slice::from_ref(one),
+            Some(other) => return Err(format!("`{}` is a list of members, or one member in quotes — got {}", key, got(other))),
+        };
+        for v in entries {
+            let (raw, import_id) = group_member_entry(key, v)?;
+            out.push(GroupMember { roles, raw, import_id });
+        }
+    }
+    Ok(out)
 }
 
 /// Members a group declares, as `raw YAML string -> roles`. Keyed by the raw string
 /// (`user:a@example.com`), matching how the written resource label is derived.
 pub(crate) fn aggregate_group_members(
     attrs: &serde_yaml::Mapping,
-) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+) -> Result<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>, String> {
     let mut aggregated: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
         std::collections::BTreeMap::new();
-    for (key, roles) in GROUP_ROLE_KEYS {
-        let Some(val) = attrs.get(serde_yaml::Value::String(key.to_string())) else {
-            continue;
-        };
-        let members_vals = match val {
-            serde_yaml::Value::Sequence(seq) => seq.clone(),
-            serde_yaml::Value::String(s) => vec![serde_yaml::Value::String(s.clone())],
-            _ => continue,
-        };
-        for member_val in members_vals {
-            if let Some((member_raw, _)) = group_member_entry(&member_val) {
-                let entry = aggregated.entry(member_raw).or_default();
-                for role in roles {
-                    entry.insert((*role).to_string());
-                }
-            }
-        }
+    for member in group_member_entries(attrs)? {
+        aggregated.entry(member.raw.to_string()).or_default().extend(member.roles.iter().map(|r| (*r).to_string()));
     }
-    aggregated
+    Ok(aggregated)
 }
 
 /// The memberships a group adopts: `raw member string -> import id`, from the
@@ -1046,21 +1131,7 @@ pub(crate) fn aggregate_group_members(
 pub(crate) fn group_member_import_ids(
     attrs: &serde_yaml::Mapping,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
-    let mut out = std::collections::BTreeMap::new();
-    for (key, _) in GROUP_ROLE_KEYS {
-        let Some(serde_yaml::Value::Sequence(seq)) = attrs.get(serde_yaml::Value::String(key.to_string())) else {
-            continue;
-        };
-        for v in seq {
-            if let Some(id) = v.as_mapping().and_then(|m| m.get(serde_yaml::Value::String("import-id".into()))) {
-                import_id_text(id).map_err(|e| format!("`{}`: {}", key, e))?;
-            }
-            if let Some((raw, Some(id))) = group_member_entry(v) {
-                out.insert(raw, id);
-            }
-        }
-    }
-    Ok(out)
+    Ok(group_member_entries(attrs)?.into_iter().filter_map(|m| Some((m.raw.to_string(), m.import_id?.to_string()))).collect())
 }
 
 /// Strip a `user:` / `group:` / `serviceAccount:` prefix to get the bare member email.
@@ -1097,8 +1168,10 @@ pub(crate) fn membership_resource_address(group_yaml_key: &str, member_raw: &str
 /// One character of literal text as it stands between the quotes of an HCL quoted
 /// string: a backslash, a quote, a line feed, a carriage return and a tab are written
 /// as their escapes — a quote ends the string and a line break inside the quotes does
-/// not parse — and every other character as itself. The one escaping of quoted text:
-/// the template path below and `terraform.tfvars` both write through it.
+/// not parse — every other control character as `\u00XX`, the one escape HCL defines for
+/// it (HCL has no `\b` and no `\f`), and every other character as itself. The one
+/// escaping of quoted text: the template path below, a literal with a backspace or a form
+/// feed and `terraform.tfvars` all write through it.
 pub(crate) fn push_quoted_char(out: &mut String, c: char) {
     match c {
         '\\' => out.push_str(r"\\"),
@@ -1106,20 +1179,47 @@ pub(crate) fn push_quoted_char(out: &mut String, c: char) {
         '\n' => out.push_str(r"\n"),
         '\r' => out.push_str(r"\r"),
         '\t' => out.push_str(r"\t"),
+        c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
         other => out.push(other),
     }
 }
 
-/// Literal text as an HCL quoted string, quotes included. `${` and `%{` are written as
-/// they are: the caller decides whether the text is a template.
+/// Literal text between the quotes of an HCL quoted string: `push_quoted_char` for every
+/// character, and a `${` or `%{` in it written `$${` or `%%{` — the text holds the two
+/// characters, and no sequence starts there.
+fn push_literal(out: &mut String, s: &str) {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if (c == '$' || c == '%') && chars.peek() == Some(&'{') {
+            out.push(c);
+        }
+        push_quoted_char(out, c);
+    }
+}
+
+/// Literal text as an HCL quoted string, quotes included: what `terraform.tfvars` holds
+/// for a param. OpenTofu reads no template there, so a `${…}` in the value is text,
+/// written `$${…}`.
 pub(crate) fn quoted_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
-    for c in s.chars() {
-        push_quoted_char(&mut out, c);
-    }
+    push_literal(&mut out, s);
     out.push('"');
     out
+}
+
+/// Literal text as an HCL expression. The hcl crate writes a string itself, escaping
+/// what HCL escapes — except a backspace and a form feed, which it writes `\b` and `\f`,
+/// two escapes HCL does not have. Text holding one is written here, through
+/// `push_literal`; every other text is the crate's string.
+pub(crate) fn literal_expr(s: &str) -> hcl::Expression {
+    if s.contains(['\u{8}', '\u{c}']) {
+        let mut out = String::with_capacity(s.len() + 8);
+        push_literal(&mut out, s);
+        hcl::Expression::TemplateExpr(Box::new(hcl::TemplateExpr::QuotedString(out)))
+    } else {
+        hcl::Expression::from(s.to_string())
+    }
 }
 
 /// Escape a string for use as HCL quoted-template source (`TemplateExpr::QuotedString`),
@@ -1128,45 +1228,40 @@ pub(crate) fn quoted_string(s: &str) -> String {
 /// a line break inside the quotes). Content
 /// inside `${…}`/`%{…}` is expression context where quotes are legal raw, so it is left
 /// untouched; `$${`/`%%{` are the literal escape sequences, not interpolation starts.
+///
+/// Where a sequence ends is the parser's answer (`satz::scan_template_sequence`), the one
+/// an `hcl { }` block is read with: a `}` inside a string of the expression
+/// (`${replace(x, "}", "")}`) and the braces of an object (`${jsonencode({ a = 1 })}`)
+/// do not end it. A sequence the text never closes, and one nested deeper than the parser
+/// reads, is expression text to its end, which `tofu` refuses where it stands.
 fn escape_template_literals(s: &str) -> String {
     // by character, never by byte: the text between the sequences is any UTF-8
     let b: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len() + 8);
-    let mut depth = 0usize;
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
-        if depth == 0
-            && (c == '$' || c == '%')
-            && i + 2 < b.len()
-            && b[i + 1] == b[i]
-            && b[i + 2] == '{'
-        {
-            out.push(c);
-            out.push(c);
-            out.push('{');
+        let marker = (c == '$' || c == '%') && b.get(i + 1) == Some(&'{');
+        if (c == '$' || c == '%') && b.get(i + 1) == Some(&c) && b.get(i + 2) == Some(&'{') {
+            out.extend([c, c, '{']);
             i += 3;
-            continue;
-        }
-        if (c == '$' || c == '%') && i + 1 < b.len() && b[i + 1] == '{' {
-            depth += 1;
-            out.push(c);
-            out.push('{');
-            i += 2;
-            continue;
-        }
-        if c == '}' && depth > 0 {
-            depth -= 1;
-            out.push('}');
-            i += 1;
-            continue;
-        }
-        if depth == 0 {
-            push_quoted_char(&mut out, c);
+        } else if marker {
+            out.extend([c, '{']);
+            let mut inside = String::new();
+            match satz_core::satz::scan_template_sequence(&b, i + 2, &mut 0, &mut inside, 0) {
+                Ok(Some(end)) => {
+                    out.push_str(&inside);
+                    i = end;
+                }
+                Ok(None) | Err(_) => {
+                    out.extend(&b[i + 2..]);
+                    i = b.len();
+                }
+            }
         } else {
-            out.push(c);
+            push_quoted_char(&mut out, c);
+            i += 1;
         }
-        i += 1;
     }
     out
 }
@@ -1178,7 +1273,7 @@ pub(crate) fn string_to_hcl_expr(s: &str) -> hcl::Expression {
     if s.contains("${") || s.contains("%{") {
         hcl::Expression::TemplateExpr(Box::new(hcl::TemplateExpr::QuotedString(escape_template_literals(s))))
     } else {
-        hcl::Expression::from(s.to_string())
+        literal_expr(s)
     }
 }
 
@@ -1197,7 +1292,7 @@ mod quoted_text_tests {
         assert_eq!(quoted_string("plain"), r#""plain""#);
         assert_eq!(quoted_string("a\"b\\c"), r#""a\"b\\c""#);
         assert_eq!(quoted_string("one\ntwo\r\n\tthree"), r#""one\ntwo\r\n\tthree""#);
-        assert_eq!(quoted_string("größe ${x} %{y}"), r#""größe ${x} %{y}""#, "a template marker is the caller's to judge");
+        assert_eq!(quoted_string("größe ${x} %{y}"), r#""größe $${x} %%{y}""#, "literal text holds no sequence");
     }
 
     #[test]
@@ -1278,5 +1373,79 @@ mod template_text_tests {
             let text = written(s);
             hcl::parse(&text).unwrap_or_else(|e| panic!("{}\n{}", e, text));
         }
+    }
+
+    /// Where an interpolation ends is the parser's answer: a `}` inside a string of the
+    /// expression and the braces of an object do not end it, so the text after it is
+    /// still literal text, escaped as such.
+    #[test]
+    fn an_interpolation_ends_at_its_own_brace() {
+        // the quotes inside the expression stay raw, the ones after it are escaped
+        assert_eq!(written("${replace(x, \"}\", \"\")} says \"hi\""), "a = \"${replace(x, \"}\", \"\")} says \\\"hi\\\"\"\n");
+        assert_eq!(written("${jsonencode({ a = 1 })} says \"hi\"\n"), "a = \"${jsonencode({ a = 1 })} says \\\"hi\\\"\\n\"\n");
+        // a template inside a string inside the expression, and a directive
+        assert_eq!(written("${f(\"a${g(\"}\")}b\")}\"z\""), "a = \"${f(\"a${g(\"}\")}b\")}\\\"z\\\"\"\n");
+        assert_eq!(written("%{ if x == \"}\" }yes%{ endif } \"q\""), "a = \"%{ if x == \"}\" }yes%{ endif } \\\"q\\\"\"\n");
+        for s in ["${replace(x, \"}\", \"\")} says \"hi\"", "${jsonencode({ a = 1 })} says \"hi\"\n", "${f(\"a${g(\"}\")}b\")}\"z\""] {
+            let text = written(s);
+            hcl::parse(&text).unwrap_or_else(|e| panic!("{}\n{}", e, text));
+        }
+        // a sequence the text never closes is expression text to its end
+        assert_eq!(written("a \"b\" ${never \"closed\""), "a = \"a \\\"b\\\" ${never \"closed\"\"\n");
+    }
+
+    /// HCL has no `\b` and no `\f`: a control character is written `\u00XX`, in a plain
+    /// string, in a template and in the tfvars alike, and every other text is written as
+    /// it was.
+    #[test]
+    fn a_control_character_is_written_as_a_unicode_escape() {
+        assert_eq!(written("a\u{8}b\u{c}c"), "a = \"a\\u0008b\\u000cc\"\n");
+        assert_eq!(written("a\u{8}b ${x} \u{1}"), "a = \"a\\u0008b ${x} \\u0001\"\n");
+        assert_eq!(quoted_string("a\u{8}b\u{c}c\u{1b}"), "\"a\\u0008b\\u000cc\\u001b\"");
+        // a marker beside one is still literal text
+        assert_eq!(literal_expr("\u{8}${x}").to_string(), "\"\\u0008$${x}\"");
+        for s in ["a\u{8}b\u{c}c", "a\u{8}b ${x} \u{1}"] {
+            let text = written(s);
+            assert!(!text.contains("\\b") && !text.contains("\\f"), "{}", text);
+            hcl::parse(&text).unwrap_or_else(|e| panic!("{}\n{}", e, text));
+        }
+        // nothing else moves: the crate's own string
+        assert_eq!(literal_expr("plain \"q\" \u{1}"), hcl::Expression::from("plain \"q\" \u{1}".to_string()));
+        assert_eq!(written("plain \"q\" \t \u{1}"), "a = \"plain \\\"q\\\" \\t \\u0001\"\n");
+    }
+
+    /// Literal text in the tfvars: every `${` and `%{` is the two characters.
+    #[test]
+    fn literal_text_escapes_every_marker() {
+        assert_eq!(quoted_string("${a} %{b} $${c} 100%"), "\"$${a} %%{b} $$${c} 100%\"");
+        assert_eq!(quoted_string("$ { } %"), "\"$ { } %\"");
+        let nested: serde_yaml::Value = serde_yaml::from_str("k: ['${a}', plain]").expect("yaml");
+        let text = literal_value(&nested).expect("renders").expect("a value").to_string();
+        assert!(text.contains("\"$${a}\"") && text.contains("\"plain\""), "{}", text);
+    }
+
+    /// A dotted path is written whole: a segment of digits is an index, and a path with a
+    /// segment that is neither a name nor an index is the text it is.
+    #[test]
+    fn a_traversal_keeps_every_segment() {
+        assert_eq!(traversal_expr("google_folder.ops.name").to_string(), "google_folder.ops.name");
+        assert_eq!(traversal_expr("google_compute_instance.vm.network_interface.0.network_ip").to_string(), "google_compute_instance.vm.network_interface.0.network_ip");
+        assert_eq!(traversal_expr("a.b c.d"), hcl::Expression::from("a.b c.d".to_string()));
+        assert_eq!(traversal_expr("1.5"), hcl::Expression::from("1.5".to_string()));
+    }
+
+    /// A block is an object, and a repeated block a list of objects; without a schema a
+    /// list of anything else is the list it is.
+    #[test]
+    fn a_block_is_an_object_and_a_list_of_scalars_without_a_schema_is_a_list() {
+        let v: serde_yaml::Value = serde_yaml::from_str("allowed: [a, b]\nrule: [{x: 1}, {x: 2}]\nlabels: {k: v}\nempty: []").expect("yaml");
+        let text = hcl::to_string(&hcl::Body::builder().add_block(render_block("b", &v, None).expect("a block")).build()).expect("renders");
+        assert!(text.contains("allowed = [\n    \"a\",\n    \"b\"\n  ]"), "{}", text);
+        assert_eq!(text.matches("rule {").count(), 2, "{}", text);
+        assert!(text.contains("labels = {") && !text.contains("empty"), "{}", text);
+        assert_eq!(render_block("b", &serde_yaml::Value::from(5), None).expect_err("a number"), "`b` is a block, written `b { … }` — got the number 5");
+        let list: serde_yaml::Value = serde_yaml::from_str("[{x: 1}, 5]").expect("yaml");
+        assert_eq!(render_blocks("b", &list, None).expect_err("a number in the list"), "`b` is a block, and a list on it holds one object `{ … }` per block — got the number 5 in the list");
+        assert_eq!(render_blocks("b", &serde_yaml::Value::Null, None), Ok(Vec::new()));
     }
 }

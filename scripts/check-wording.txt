@@ -50,7 +50,6 @@ allow	(error|warning) +emit|--silence emit
 allow	0043-an-organisation-level-type|0069-an-import-given-an-estate-sweeps-only-its-organisation
 allow	0071-each-expands-a-list-into-labelled-bodies-at-compile-time
 allow	0021-one-format-one-file-one-artefact
-allow	`Labelled` is a grant type
 allow	Prowler-CLI via ADC, SCC-MCP-
 allow	IAM Credentials|Corporate login credentials
 allow	grep -qi 'credential|"credential", "token"

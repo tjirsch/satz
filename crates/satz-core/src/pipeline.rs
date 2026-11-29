@@ -87,7 +87,7 @@ impl BodyKeys {
 /// - `member`, `manager`, `owner` and `email` on a group — the membership lists satz
 ///   turns into `google_cloud_identity_group_membership` resources, and the address the
 ///   group's `group_key` is built from.
-fn satz_body_key(tf_type: &str, key: &str) -> bool {
+pub(crate) fn satz_body_key(tf_type: &str, key: &str) -> bool {
     match key {
         "import-id" | "lifecycle" | "provider" | "private" => true,
         "project_service" | "org" => tf_type == "google_project",
@@ -3415,7 +3415,7 @@ pub fn type_facts(tf_type: &str) -> (crate::MergeClass, crate::Scope) {
 /// organization, by its billing account, by the folder/project it is written
 /// in, or PINNED — the type's one required attribute that is neither `role`
 /// nor `member` names its scope in the map (`bucket = …`,
-/// `service_account_id = …`). `Labelled` is a grant type whose scope the
+/// `service_account_id = …`). `Labeled` is a grant type whose scope the
 /// schema does not single out; it is written as a labeled resource. The one
 /// rule every importer and the delta consult, so none of them keeps its own
 /// allow-list.
@@ -3426,7 +3426,7 @@ pub enum GrantForm {
     Billing,
     Node,
     Pinned(String),
-    Labelled,
+    Labeled,
 }
 
 pub fn grant_form(tf_type: &str, required_attrs: &[&str]) -> GrantForm {
@@ -3441,7 +3441,7 @@ pub fn grant_form(tf_type: &str, required_attrs: &[&str]) -> GrantForm {
             let pins: Vec<&str> = required_attrs.iter().copied().filter(|a| !matches!(*a, "role" | "member" | "condition")).collect();
             match pins.as_slice() {
                 [one] => GrantForm::Pinned((*one).to_string()),
-                _ => GrantForm::Labelled,
+                _ => GrantForm::Labeled,
             }
         }
     }
@@ -3633,9 +3633,10 @@ impl Walk<'_> {
     /// as an argument the provider has no such thing as, and `tofu validate` would be
     /// the first to say so.
     ///
-    /// A key that opens a nested block is followed one level down, and so is each object
-    /// of a list written on a key the schema declares as a block — the list is how a
-    /// repeated block is written. Any other key that carries a value is a leaf, because
+    /// A key that opens a nested block is followed one level down, and so is an object
+    /// written on a key the schema declares as a block (`lifecycle_rule = { … }`) and each
+    /// object of a list written on one — the list is how a repeated block is written, the
+    /// object the block itself. Any other key that carries a value is a leaf, because
     /// its content is data — a `labels` map's keys are the customer's, not the schema's.
     fn check_body<'e>(
         &self,
@@ -3683,11 +3684,15 @@ impl Walk<'_> {
                 }
             }
             // A repeated block is a list of objects: each object is one block of that
-            // name, and its keys are the block's. An item that is a param is data.
-            else if let Some(Value::List(items)) = value {
+            // name, and its keys are the block's. An item that is a param is data. One
+            // object on the key is one block, written with `=`.
+            else if let Some(value @ (Value::List(_) | Value::Obj(_))) = value {
                 if keys.blocks.contains(&key) {
                     path.push(key);
-                    for item in items {
+                    for item in match value {
+                        Value::List(items) => items.as_slice(),
+                        one => std::slice::from_ref(one),
+                    } {
                         if let Value::Obj(body) = item {
                             self.check_level(tf_type, path, body, file_name)?;
                         }
@@ -4550,14 +4555,7 @@ impl Walk<'_> {
                         }
                         Entry::Map { key, name: Some(n), line, .. } => {
                             let (word, label) = (self.key_text(key, file_name, *line)?, self.key_text(n, file_name, *line)?);
-                            return perr(
-                                file_name,
-                                *line,
-                                format!(
-                                    "`{} \"{}\" {{ … }}` inside a `google_folder` map: an entry there is a folder's label and its body, `{} {{ … }}` or `\"{}\" {{ … }}` — `{}` before the label is read by nothing; delete it",
-                                    word, label, label, label, word
-                                ),
-                            );
+                            return perr(file_name, *line, word_before_a_label(&word, &label, "google_folder", "folder"));
                         }
                         // `google_folder { use "…" }` — the pack's items are folder-map
                         // content (named folder nodes), in their own fragment.
@@ -4735,6 +4733,10 @@ impl Walk<'_> {
                     match e {
                         Entry::Map { key, name: None, body, line } => {
                             v.push((self.key_text(key, file_name, *line)?, body.as_slice(), *line))
+                        }
+                        Entry::Map { key, name: Some(n), line, .. } => {
+                            let (word, label) = (self.key_text(key, file_name, *line)?, self.key_text(n, file_name, *line)?);
+                            return perr(file_name, *line, word_before_a_label(&word, &label, "google_project", "project"));
                         }
                         other => {
                             let l = match other {
@@ -4999,6 +5001,15 @@ impl Walk<'_> {
 
 const FOLDER_MAP: Position = Position::NodeMap { node: "google_folder" };
 
+/// The refusal of `word "label" { … }` inside a `google_folder` or `google_project` map,
+/// where an entry is a label and its body: the word before the label would be dropped.
+fn word_before_a_label(word: &str, label: &str, map: &str, node: &str) -> String {
+    format!(
+        "`{} \"{}\" {{ … }}` inside a `{}` map: an entry there is a {}'s label and its body, `{} {{ … }}` or `\"{}\" {{ … }}` — `{}` before the label is read by nothing; delete it",
+        word, label, map, node, label, label, word
+    )
+}
+
 fn map_position(rt: &ResolvedType) -> Position<'_> {
     Position::ResourceMap { tf_type: &rt.tf_type, grant: rt.class == MergeClass::Grant }
 }
@@ -5142,6 +5153,25 @@ fn insert_grant(
     let addr = Address { tf_type: rt.tf_type.clone(), label };
     let span = Span { file: file_name.to_string(), line: line as u32 };
     match own.entities.get_mut(&addr) {
+        // a grant map with a scope pin is written through the provider of the project
+        // it stands in: under two it is one binding with two providers
+        Some(existing) if crate::algebra::pinned_grant(&existing.addr).is_some() && crate::algebra::enclosing_project(&existing.node_path) != crate::algebra::enclosing_project(path) => {
+            let (pin, member) = crate::algebra::pinned_grant(&existing.addr).unwrap_or_default();
+            let first = existing.provenance.first().map(|s| s.line).unwrap_or(0);
+            return perr(
+                file_name,
+                line,
+                format!(
+                    "{} `{}`, member {}: the grant map is declared twice in this file under different projects: under {} at line {} and under {} here — a grant map that names its scope is written through the provider of the project it stands in, and one binding is written once; declare it in one of them",
+                    addr.tf_type,
+                    pin,
+                    member,
+                    crate::algebra::position_text(&existing.node_path),
+                    first,
+                    crate::algebra::position_text(path),
+                ),
+            );
+        }
         Some(Entity { body: Body::Grant(existing), provenance, .. }) => {
             existing.extend(edges);
             provenance.push(span);
@@ -6738,6 +6768,52 @@ mod review_2026_08_29_tests {
         );
     }
 
+    /// A grant map that names its scope has one address wherever it stands, and is written
+    /// through the provider of the project around it: under two projects it is one binding
+    /// with two providers. Refused in one file at the second, and the fold's conflict
+    /// across files, naming both sites. Under one project, and under folders alone, it
+    /// folds: nothing written differs.
+    #[test]
+    fn a_pinned_grant_map_under_two_projects_is_a_conflict_naming_both_sites() {
+        let grant = "google_storage_bucket_iam_member { bucket = \"audit\" \"group:a@b.c\" = [\"roles/storage.objectViewer\"] }";
+        let project = |label: &str| format!("google_project {{\n  {} {{\n    project_id = \"acme-{}\"\n    {}\n  }}\n}}\n", label, label, grant);
+        let line_of = |src: &str, needle: &str| src.lines().position(|l| l.contains(needle)).expect("the line is in the source") + 1;
+
+        // one file, two projects
+        let src = format!("{}{}{}", HEAD, project("app"), project("web"));
+        let e = compile(&src).must_fail("one binding, two providers");
+        assert_eq!(e.line, src.lines().count() - 2, "at the second declaration: {}", e);
+        assert_eq!(
+            e.msg,
+            format!(
+                "google_storage_bucket_iam_member `bucket=audit`, member group:a@b.c: the grant map is declared twice in this file under different projects: under project \"app\" at line {} and under project \"web\" here — a grant map that names its scope is written through the provider of the project it stands in, and one binding is written once; declare it in one of them",
+                line_of(&src, "google_storage_bucket_iam_member")
+            )
+        );
+
+        // two files: a project's and the top level's
+        let src = format!("{}use \"a.satz\"\nuse \"b.satz\"\n", HEAD);
+        let (a, b) = (format!("pack a\n{}", project("app")), format!("pack b\n{}\n", grant));
+        let fe = compile_with(&src, &[("a.satz", &a), ("b.satz", &b)]).expect("each file is fine alone");
+        let folded = fold_fragments(&Table, &fe.fragments);
+        let conflicts = folded.conflicts();
+        assert_eq!(conflicts.len(), 1, "{:?}", folded);
+        let message = conflicts[0].message();
+        assert!(message.starts_with("google_storage_bucket_iam_member `bucket=audit`, member group:a@b.c: the grant map is declared under different projects — "), "{}", message);
+        assert!(message.contains(&format!("under project \"app\" (a.satz:{})", line_of(&a, "google_storage_bucket_iam_member"))), "{}", message);
+        assert!(message.contains(&format!("under the top level (b.satz:{})", line_of(&b, "google_storage_bucket_iam_member"))), "{}", message);
+        assert!(!message.contains(GRANT_SCOPE_SEP), "the separator is machinery: {:?}", message);
+
+        // the same map twice under one project, and under two folders, writes one thing
+        let folder = |label: &str| format!("google_folder {{\n  {} {{\n    display_name = \"F\"\n    {}\n  }}\n}}\n", label, grant);
+        for (a, b) in [(format!("pack a\n{}", project("app")), format!("pack b\n{}", project("app"))), (format!("pack a\n{}", folder("one")), format!("pack b\n{}", folder("two")))] {
+            let fe = compile_with(&src, &[("a.satz", &a), ("b.satz", &b)]).expect("each file is fine alone");
+            let folded = fold_fragments(&Table, &fe.fragments);
+            let grants: Vec<_> = folded.slots.iter().filter(|(k, _)| k.tf_type == "google_storage_bucket_iam_member").collect();
+            assert!(matches!(grants.as_slice(), [(_, crate::algebra::Slot::Ok(e))] if e.provenance.len() == 2), "{:?}", grants);
+        }
+    }
+
     #[test]
     fn a_pinned_grant_map_passes_its_scope_to_used_pack_content() {
         let src = format!("{}google_storage_bucket_iam_member {{ bucket = \"audit\" use \"g.satz\" }}\n", HEAD);
@@ -7385,6 +7461,36 @@ mod refusal_tests {
         let load = |p: &str| Err(format!("no such file {}", p));
         let fe = compile_estate("main.satz", &format!("{}google_folder team {{\n  display_name = \"Team\"\n}}\n", HEAD), &Buckets, &load).unwrap_or_else(|e| panic!("{}", e));
         assert!(fe.fragments.iter().any(|f| f.entities.keys().any(|a| a.tf_type == "google_folder" && a.label == "team")));
+    }
+
+    #[test]
+    fn a_word_before_a_project_s_label_is_refused_like_a_folder_s() {
+        let body = "google_project {\n  whatever \"app\" {\n    project_id = \"acme-app-001\"\n  }\n}\n";
+        let e = refused(body, &[]);
+        let line = format!("{}{}", HEAD, body).lines().position(|l| l.contains("whatever \"app\"")).expect("the line is in the source") + 1;
+        assert_eq!((e.file.as_str(), e.line), ("main.satz", line));
+        assert_eq!(
+            e.msg,
+            "`whatever \"app\" { … }` inside a `google_project` map: an entry there is a project's label and its body, `app { … }` or `\"app\" { … }` — `whatever` before the label is read by nothing; delete it"
+        );
+    }
+
+    /// One object written with `=` on a key the schema declares as a block is that block:
+    /// its keys are checked as the keys of the block written with braces are, and as each
+    /// object of a list on the key is.
+    #[test]
+    fn a_key_inside_one_object_on_a_block_key_is_the_schema_s() {
+        let e = refused(&bucket("{ bogus_key = 1 }"), &[]);
+        assert_eq!(e.msg, "google_storage_bucket lifecycle_rule: unknown key `bogus_key` — the provider schema names no such argument or block here");
+        let e = refused(&bucket("{ action = { tpye = \"Delete\" } }"), &[]);
+        assert_eq!(e.msg, "google_storage_bucket lifecycle_rule action: unknown key `tpye` — the provider schema names no such argument or block here");
+        // an object the schema describes passes, and one on an attribute is the estate's own
+        let load = |p: &str| Err(format!("no such file {}", p));
+        for body in [bucket("{ action = { type = \"Delete\" } condition { age = 30 } }"), "google_storage_bucket {\n  logs {\n    name = \"acme-logs\"\n    labels = { anything = 1 }\n  }\n}\n".to_string()] {
+            if let Err(e) = compile_estate("main.satz", &format!("{}{}", HEAD, body), &Buckets, &load) {
+                panic!("{}\n{}", e, body);
+            }
+        }
     }
 
     #[test]

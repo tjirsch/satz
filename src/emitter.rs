@@ -25,11 +25,33 @@ pub(crate) struct EmitCtx<'a> {
     /// declares is named by its node too, since two named uses of one pack grant the same member the
     /// same role on nodes of their own.
     pub named: Vec<String>,
+    /// The first of the params above that is bound in a form the emitter cannot write —
+    /// an organization id written as a number — as the message the write is refused with.
+    wrong_param: Option<String>,
+}
+
+/// A param the emitter reads as text: its value, `None` when the estate binds none, or
+/// the refusal naming the form it was bound in.
+fn text_param<'a>(env: &'a Env, name: &str) -> Result<Option<&'a str>, String> {
+    match env.get(name) {
+        None => Ok(None),
+        Some(v) => crate::emit_shared::text_of(name, v)
+            .map(Some)
+            .map_err(|e| format!("param {} — write the value in quotes: it is written to the HCL code as text", e)),
+    }
 }
 
 impl EmitCtx<'_> {
     pub(crate) fn from_env(env: &Env) -> Self {
-        let get = |k: &str| env.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let mut wrong_param = None;
+        // a param the estate does not bind is empty text
+        let mut get = |k: &str| match text_param(env, k) {
+            Ok(v) => v.unwrap_or("").to_string(),
+            Err(e) => {
+                wrong_param.get_or_insert(e);
+                String::new()
+            }
+        };
         EmitCtx {
             customer_id: get("customer_id"),
             customer_domain: get("customer_domain"),
@@ -38,6 +60,7 @@ impl EmitCtx<'_> {
             infra_project: get("infra_project_name"),
             registry: None,
             named: Vec::new(),
+            wrong_param,
         }
     }
 
@@ -127,7 +150,8 @@ fn res_ctx(path: &[String], ctx: &EmitCtx, folded: &Folded) -> crate::emit_share
     }
     if let Some(p) = last_with_prefix(path, "project:") {
         rc.project_ref = Some(format!("google_project.{}.project_id", p.replace('-', "_")));
-        // the project's real id, from its own folded entity
+        // the project's real id, from its own folded entity; an id that is not text
+        // is refused where the project itself is written
         let addr = satz_core::Address { tf_type: "google_project".into(), label: p.to_string() };
         if let Some(Slot::Ok(e)) = folded.slots.get(&addr) {
             if let Body::Attrs(serde_yaml::Value::Mapping(m)) = &e.body {
@@ -675,6 +699,9 @@ pub(crate) fn has_rendering(folded: &Folded) -> bool {
 /// the same order, with the real pass's `depends_on`, and `local.interface.<export>` where a
 /// value came from the interface of an organization's estate.
 pub(crate) fn emit(folded: &Folded, ctx: &EmitCtx) -> Result<EmitOut, String> {
+    if let Some(refusal) = &ctx.wrong_param {
+        return Err(refusal.clone());
+    }
     let Built { mut blocks, imports, origins, unscoped, private } = build(folded, ctx, false)?;
 
     // Two blocks with one Terraform address is invalid HCL, and the IAM member
@@ -758,7 +785,7 @@ pub(crate) fn emit(folded: &Folded, ctx: &EmitCtx) -> Result<EmitOut, String> {
     let mut import_body = hcl::Body::builder();
     let mut seen = std::collections::HashSet::new();
     for b in imports {
-        let rendered = hcl::to_string(&hcl::Body::builder().add_block(b.clone()).build()).unwrap_or_default();
+        let rendered = hcl::to_string(&hcl::Body::builder().add_block(b.clone()).build()).map_err(|e| e.to_string())?;
         if seen.insert(rendered) {
             import_body = import_body.add_block(b);
         }
@@ -806,11 +833,9 @@ fn aligned(rendered: Vec<hcl::Block>, real: &[hcl::Block]) -> Result<Vec<hcl::Bl
 fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String> {
     let mut blocks: Vec<hcl::Block> = Vec::new();
     let mut imports: Vec<hcl::Block> = Vec::new();
-    // An empty `"import-id"` adopts nothing: a pack that writes one from a list entry
-    // (`"import-id" = each.import_id`, defaulted to `""`) creates the entries that name none.
     let attr_import = |attrs: &serde_yaml::Mapping| -> Result<Option<String>, String> {
         match attrs.get(serde_yaml::Value::String("import-id".into())) {
-            Some(v) => Ok(Some(crate::emit_shared::import_id_text(v)?).filter(|s| !s.is_empty()).map(|s| s.to_string())),
+            Some(v) => Ok(crate::emit_shared::adopted_id(v)?.map(str::to_string)),
             None => Ok(None),
         }
     };
@@ -903,7 +928,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     Some(&alias),
                     pick("labels"),
                     match attrs.get(serde_yaml::Value::String("lifecycle".into())) {
-                        Some(v) => crate::emit_shared::lifecycle_block(v).map_err(refused)?,
+                        Some(v) => Some(crate::emit_shared::lifecycle_block(v).map_err(refused)?),
                         None => None,
                     },
                     &extra,
@@ -926,13 +951,13 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     &ctx.customer_id,
                     &ctx.customer_domain,
                     Some("google.google"),
-                    crate::emit_shared::group_lifecycle(attrs).map_err(refused)?,
-                ));
+                    Some(crate::emit_shared::group_lifecycle(attrs).map_err(refused)?),
+                ).map_err(refused)?);
                 blocks.extend(crate::emit_shared::membership_blocks(
                     &addr.label,
                     attrs,
                     Some("google.google"),
-                ));
+                ).map_err(refused)?);
                 for (member_raw, id) in crate::emit_shared::group_member_import_ids(attrs).map_err(refused)? {
                     imports.push(import_block(
                         &crate::emit_shared::membership_resource_address(&addr.label, &member_raw),
@@ -945,7 +970,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     let cond = edge_condition(&e)?;
                     let label = crate::emit_shared::iam_member_label(&e.member, &e.role, cond.as_ref(), "");
                     let cond_block = match cond.as_ref() {
-                        Some(cv) => crate::emit_shared::render_block("condition", cv, None).map_err(refused)?,
+                        Some(cv) => Some(crate::emit_shared::render_block("condition", cv, None).map_err(refused)?),
                         None => None,
                     };
                     blocks.push(crate::emit_shared::iam_member_block(
@@ -973,11 +998,17 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                         Slot::Ok(e) => Some(e),
                         _ => None,
                     });
+                // the pin is text by the front end's own check on a scope attribute
                 let pinned = pin_entity.and_then(|e| match &e.body {
                     Body::Attrs(v) => v.as_str().map(|x| x.to_string()),
                     _ => None,
                 });
-                let fallback = ctx.billing_fallback.as_ref().and_then(|v| v.as_str());
+                let fallback = match (&pinned, ctx.billing_fallback.as_ref()) {
+                    (None, Some(v)) => Some(crate::emit_shared::text_of("billing_account_infra", v).map_err(|e| {
+                        refused(format!("param {} — a billing account id is written in quotes (\"012345-6789AB-CDEF01\")", e))
+                    })?),
+                    _ => None,
+                };
                 let Some(billing_id) = pinned.as_deref().or(fallback) else {
                     return Err(
                         "google_billing_account_iam_member: no billing account to bind on — pin `billing_account_id` in the estate or bind the `billing_account_infra` param"
@@ -994,7 +1025,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     let cond = edge_condition(&e)?;
                     let label = crate::emit_shared::iam_member_label(&e.member, &e.role, cond.as_ref(), "");
                     let cond_block = match cond.as_ref() {
-                        Some(cv) => crate::emit_shared::render_block("condition", cv, None).map_err(refused)?,
+                        Some(cv) => Some(crate::emit_shared::render_block("condition", cv, None).map_err(refused)?),
                         None => None,
                     };
                     blocks.push(crate::emit_shared::iam_member_block(
@@ -1027,6 +1058,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                 };
                 let rc = res_ctx(&grant_path, ctx, folded);
                 let galias = alias_for(&grant_path);
+                let mut outside_project = false;
                 let (id_attr, parent) = if let Some((attr, value)) = &pin {
                     if let Some(schema) = ctx.registry.and_then(|r| r.find_resource(t)).map(|(_, s)| s) {
                         if !schema.block.attributes.contains_key(attr.as_str()) {
@@ -1040,8 +1072,19 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     }
                     (attr.as_str(), Some(value.clone()))
                 } else if t.contains("project") {
-                    ("project", rc.project_ref.clone().or(rc.project_id.clone()))
+                    // A project grant outside a project names none, and is written with the
+                    // empty `project` the provider reads as its own: it goes to the project
+                    // the provider block names, as every project-scoped resource outside a
+                    // project does, and the transpile reports it the same way.
+                    let project = rc.project_ref.clone().or(rc.project_id.clone());
+                    outside_project = project.is_none();
+                    ("project", Some(project.unwrap_or_default()))
                 } else if t.contains("folder") {
+                    if rc.folder_ref.is_none() {
+                        return Err(refused(
+                            "the member map stands inside no folder, so the grant has nothing to be on — write it inside the `google_folder` it grants on, or name the folder in the map (`folder = …`)".to_string(),
+                        ));
+                    }
                     ("folder", rc.folder_ref.clone())
                 } else {
                     // a bucket / service-account / … scoped grant has no scope
@@ -1060,13 +1103,14 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                 let scope_key = pin.as_ref().map(|(_, v)| v.as_str()).unwrap_or(node_key);
                 let parent_expr = match (scope_view, &pin) {
                     (Some(written), Some(_)) => crate::emit_shared::reference_expr(written),
-                    _ => crate::emit_shared::parse_expr(parent.as_deref().unwrap_or("")),
+                    // every arm above names the scope or refuses
+                    _ => crate::emit_shared::parse_expr(parent.as_deref().expect("a grant map's scope is named or refused")),
                 };
                 for e in reconciled_edges(edges)? {
                     let cond = edge_condition(&e)?;
                     let label = crate::emit_shared::iam_member_label(&e.member, &e.role, cond.as_ref(), scope_key);
                     let cond_block = match cond.as_ref() {
-                        Some(cv) => crate::emit_shared::render_block("condition", cv, None).map_err(refused)?,
+                        Some(cv) => Some(crate::emit_shared::render_block("condition", cv, None).map_err(refused)?),
                         None => None,
                     };
                     blocks.push(crate::emit_shared::iam_member_block(
@@ -1079,6 +1123,9 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                         cond_block,
                         Some(&galias),
                     ));
+                    if outside_project {
+                        unscoped.push((format!("{}.{}", t, label), "project"));
+                    }
                     if !e.import_id.is_empty() {
                         imports.push(import_block(&format!("{}.{}", t, label), &e.import_id));
                     }
@@ -1088,7 +1135,8 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                 if let Some(id) = attr_import(attrs).map_err(refused)? {
                     imports.push(import_block(&format!("google_project.{}", addr.label.replace('-', "_")), &id));
                 }
-                emit_project(&mut blocks, &mut imports, addr, attrs, view, path, ctx).map_err(refused)?;
+                let schema = ctx.registry.and_then(|r| r.find_resource("google_project")).map(|(_, s)| s);
+                emit_project(&mut blocks, &mut imports, addr, attrs, view, path, ctx, schema).map_err(refused)?;
             }
             (t, Body::Attrs(serde_yaml::Value::Mapping(attrs))) => {
                 let schema = ctx.registry.and_then(|r| r.find_resource(t)).map(|(_, s)| s);
@@ -1180,22 +1228,38 @@ fn reset_replace_comment(address: &str) -> String {
 
 /// The service one entry of `project_service` names, with the entry's own attributes:
 /// `"x.googleapis.com"`, `{ service = "x.googleapis.com" … }`, or `{ "x.googleapis.com" = { … } }`.
-fn service_entry(v: &serde_yaml::Value) -> Option<(String, Option<&serde_yaml::Mapping>)> {
+/// Any other entry is refused.
+fn service_entry(v: &serde_yaml::Value) -> Result<(&str, Option<&serde_yaml::Mapping>), String> {
+    let takes = "an entry of `project_service` is a service in quotes (\"compute.googleapis.com\") or an object `{ service = \"compute.googleapis.com\" … }`";
     match v {
-        serde_yaml::Value::String(svc) => Some((svc.clone(), None)),
+        serde_yaml::Value::String(svc) => Ok((svc, None)),
         serde_yaml::Value::Mapping(m) => match m.get(serde_yaml::Value::String("service".into())) {
-            Some(serde_yaml::Value::String(svc)) => Some((svc.clone(), Some(m))),
-            _ => match m.iter().next() {
-                Some((serde_yaml::Value::String(svc), mv)) => Some((svc.clone(), mv.as_mapping())),
-                _ => None,
+            Some(svc) => Ok((crate::emit_shared::text_of("service", svc).map_err(|e| format!("{} — {}", takes, e))?, Some(m))),
+            None => match (m.len(), m.iter().next()) {
+                (1, Some((serde_yaml::Value::String(svc), serde_yaml::Value::Mapping(own)))) => Ok((svc, Some(own))),
+                _ => Err(format!("{} — this object names no `service`", takes)),
             },
         },
-        _ => None,
+        other => Err(format!("{} — got {}", takes, crate::emit_shared::got(other))),
+    }
+}
+
+/// The entries of a project's `project_service`: a list, or nothing when the project
+/// states none.
+fn service_entries(attrs: &serde_yaml::Mapping) -> Result<Vec<(&str, Option<&serde_yaml::Mapping>)>, String> {
+    match attrs.get(serde_yaml::Value::String("project_service".into())) {
+        None => Ok(Vec::new()),
+        Some(serde_yaml::Value::Sequence(services)) => services.iter().map(service_entry).collect(),
+        Some(other) => Err(format!(
+            "`project_service` is a list of services (`project_service = [\"compute.googleapis.com\"]`) — got {}",
+            crate::emit_shared::got(other)
+        )),
     }
 }
 
 /// google_project + its google_project_service children — mirrors the walk's
 /// transpile_google_project (context comes from node_path, not walk position).
+#[allow(clippy::too_many_arguments)]
 fn emit_project(
     blocks: &mut Vec<hcl::Block>,
     imports: &mut Vec<hcl::Block>,
@@ -1204,28 +1268,34 @@ fn emit_project(
     view: Option<&serde_yaml::Mapping>,
     path: &[String],
     ctx: &EmitCtx,
+    schema: Option<&crate::schema::ResourceSchema>,
 ) -> Result<(), String> {
     let get = |k: &str| attrs.get(serde_yaml::Value::String(k.into()));
     // the value as written: the rendering's where the entity has one
     let pick = |k: &str| view.and_then(|m| m.get(serde_yaml::Value::String(k.into()))).or_else(|| get(k));
-    let project_id = get("project_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "has no project_id".to_string())?;
+    // the id names the project's provider alias and its services, so it is text
+    let project_id = match get("project_id") {
+        Some(v) => crate::emit_shared::text_of("project_id", v).map_err(|e| format!("{} — a project id is written in quotes (\"acme-app-001\")", e))?,
+        None => return Err("has no project_id".to_string()),
+    };
     let resource_name = addr.label.replace('-', "_");
     let render = |k: &str, v: &serde_yaml::Value| crate::emit_shared::render_value(v).map_err(|e| format!("`{}`: {}", k, e));
     let written = |k: &str| match pick(k) {
         Some(v) => render(k, v),
         None => Ok(None),
     };
+    let id_expr = || -> Result<hcl::Expression, String> { Ok(written("project_id")?.unwrap_or_else(|| hcl::Expression::from(project_id.to_owned()))) };
     let mut b = hcl::Block::builder("resource")
         .add_label("google_project")
         .add_label(resource_name.as_str())
-        .add_attribute(hcl::Attribute::new("project_id", written("project_id")?.unwrap_or_else(|| hcl::Expression::from(project_id.to_owned()))))
+        .add_attribute(hcl::Attribute::new("project_id", id_expr()?))
+        // a project that states no name (or a null one) is named by its id; a name in
+        // any form is written as that form
         .add_attribute(hcl::Attribute::new(
             "name",
-            match get("name").and_then(|v| v.as_str()) {
-                Some(_) => written("name")?.unwrap_or_else(|| hcl::Expression::from(project_id.to_owned())),
-                None => written("project_id")?.unwrap_or_else(|| hcl::Expression::from(project_id.to_owned())),
+            match written("name")? {
+                Some(name) => name,
+                None => id_expr()?,
             },
         ));
     // The project itself carries the enclosing context's alias (the per-project
@@ -1234,35 +1304,39 @@ fn emit_project(
     if let Ok(expr) = outer_alias.parse::<hcl::Expression>() {
         b = b.add_attribute(("provider", expr));
     }
-    if get("billing_account").and_then(|v| v.as_str()).is_some() {
-        if let Some(val) = written("billing_account")? {
-            b = b.add_attribute(hcl::Attribute::new("billing_account", val));
-        }
+    // A billing account the project states (a null one states none) is written as it
+    // stands; a project that states none is billed to `billing_account_infra`.
+    if let Some(val) = written("billing_account")? {
+        b = b.add_attribute(hcl::Attribute::new("billing_account", val));
     } else if let Some(ba) = ctx.billing_fallback.as_ref() {
         if let Some(val) = render("billing_account", ba)? {
             b = b.add_attribute(hcl::Attribute::new("billing_account", val));
         }
     }
-    // The project's parent, stated or inherited. A `folder_id`, `org_id` or `organization`
+    // The project's parent, stated or inherited. A `folder_id`, `org_id` or `org`
     // whose value is EMPTY is not stated: the enclosing node decides, exactly as
     // if the key were absent. That is what lets a pack carry its own parent in a
     // param — the default says nothing, and a value names the folder, so the pack
     // writes the same project wherever its `use` stands.
     let stated = |k: &str| get(k).filter(|v| v.as_str() != Some(""));
-    let has_org = stated("org_id").is_some() || stated("org").is_some() || stated("folder_id").is_some();
+    if stated("org").is_some() && stated("org_id").is_some() {
+        return Err("`org` and `org_id` both state the organization the project is under — write one of them".to_string());
+    }
     // A parent stated by hand is written as declared, and it is written the way an
     // inherited one is: a dotted path is a reference to a node the estate declares
-    // (`google_folder.shared.name`), anything else a literal id.
-    for k in ["org_id", "folder_id"] {
+    // (`google_folder.shared.name`), anything else a literal id. `org` is `org_id`.
+    let mut has_parent = false;
+    for (k, argument) in [("org_id", "org_id"), ("org", "org_id"), ("folder_id", "folder_id")] {
         let Some(v) = stated(k) else { continue };
+        has_parent = true;
         let w = pick(k).unwrap_or(v);
         if let Some(s) = w.as_str() {
-            b = b.add_attribute(hcl::Attribute::new(k, crate::emit_shared::parse_expr(s)));
+            b = b.add_attribute(hcl::Attribute::new(argument, crate::emit_shared::parse_expr(s)));
         } else if let Some(val) = render(k, w)? {
-            b = b.add_attribute(hcl::Attribute::new(k, val));
+            b = b.add_attribute(hcl::Attribute::new(argument, val));
         }
     }
-    if !has_org {
+    if !has_parent {
         if let Some(folder) = last_with_prefix(path, "folder:") {
             b = b.add_attribute(hcl::Attribute::new(
                 "folder_id",
@@ -1276,6 +1350,7 @@ fn emit_project(
         }
     }
     for (k, v) in attrs {
+        // a key is text: the parser reads no other
         let Some(k) = k.as_str() else { continue };
         if matches!(
             k,
@@ -1285,16 +1360,23 @@ fn emit_project(
             continue;
         }
         let w = pick(k).unwrap_or(v);
-        let is_block = matches!(v, serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_))
-            && !matches!(k, "labels" | "metadata" | "annotations");
+        // A key is a block where the provider schema declares one, as for every other
+        // resource; without a schema, by its form. Everything else is the attribute it
+        // is — a list or a map included.
+        let is_block = match schema {
+            Some(schema) => schema.block.block_types.contains_key(k),
+            None => crate::emit_shared::block_by_form(k, v),
+        };
         if is_block {
-            if let Some(nb) = crate::emit_shared::render_block(k, w, None)? {
+            let nested_schema = schema.and_then(|s| s.block.block_types.get(k).map(|bts| &bts.block));
+            for nb in crate::emit_shared::render_blocks(k, w, nested_schema)? {
                 b = b.add_block(nb);
             }
         } else if let Some(val) = render(k, w)? {
             b = b.add_attribute(hcl::Attribute::new(k, val));
         }
     }
+    let services = service_entries(attrs)?;
     // Google creates the `default` network the moment Compute is switched on in a
     // project where `compute.skipDefaultNetworkCreation` is not in force. The provider
     // deletes that network on create when `auto_create_network` is false, and does
@@ -1302,35 +1384,29 @@ fn emit_project(
     // Compute is written without the network unless the estate states the attribute.
     // A project without Compute has no network, and `false` there would make the
     // provider switch Compute on only to delete it, so nothing is written (ADR 0080).
-    let enables_compute = get("project_service")
-        .and_then(|v| v.as_sequence())
-        .is_some_and(|s| s.iter().filter_map(service_entry).any(|(svc, _)| svc == crate::prerequisites::COMPUTE_API));
+    let enables_compute = services.iter().any(|(svc, _)| *svc == crate::prerequisites::COMPUTE_API);
     if enables_compute && get("auto_create_network").is_none() {
         b = b.add_attribute(hcl::Attribute::new("auto_create_network", hcl::Expression::Bool(false)));
     }
     if let Some(v) = get("lifecycle") {
-        if let Some(lc) = crate::emit_shared::lifecycle_block(v)? {
-            b = b.add_block(lc);
-        }
+        b = b.add_block(crate::emit_shared::lifecycle_block(v)?);
     }
     blocks.push(b.build());
 
-    if let Some(serde_yaml::Value::Sequence(services)) = get("project_service") {
-        for service_val in services {
-            let Some((service, service_attrs)) = service_entry(service_val) else { continue };
-            let label = format!("{}_{}", resource_name, service.replace('.', "_"));
-            blocks.push(crate::emit_shared::project_service_block(
-                &label,
-                crate::emit_shared::traversal_expr(&format!(
-                    "google_project.{}.project_id",
-                    resource_name
-                )),
-                &service,
-                service_attrs,
-                Some(&alias_for(path)),
-            )?);
-            if let Some(v) = service_attrs.and_then(|m| m.get(serde_yaml::Value::String("import-id".into()))) {
-                let id = crate::emit_shared::import_id_text(v).map_err(|e| format!("service `{}`: {}", service, e))?;
+    for (service, service_attrs) in services {
+        let label = format!("{}_{}", resource_name, service.replace('.', "_"));
+        blocks.push(crate::emit_shared::project_service_block(
+            &label,
+            crate::emit_shared::traversal_expr(&format!(
+                "google_project.{}.project_id",
+                resource_name
+            )),
+            service,
+            service_attrs,
+            Some(&alias_for(path)),
+        )?);
+        if let Some(v) = service_attrs.and_then(|m| m.get(serde_yaml::Value::String("import-id".into()))) {
+            if let Some(id) = crate::emit_shared::adopted_id(v).map_err(|e| format!("service `{}`: {}", service, e))? {
                 imports.push(import_block(&format!("google_project_service.{}", label), id));
             }
         }
@@ -1438,7 +1514,7 @@ pub(crate) fn emit_providers(
     let providers_view: Option<&serde_yaml::Mapping> = rendering.flatten();
     let mode = deployment_mode(env)?;
     let deps = crate::emit_shared::GoogleProviderDeps {
-        infra_project: env.get("infra_project_name").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        infra_project: text_param(env, "infra_project_name")?.map(str::to_string),
         // `deployment_mode` refuses cloud mode without both params, so cloud mode always names one
         impersonate: if mode == "cloud" {
             crate::prerequisites::service_account_of(|k| env.get(k).and_then(|v| v.as_str()).map(str::to_string))
@@ -1456,61 +1532,65 @@ pub(crate) fn emit_providers(
         .ok_or("Missing 'terraform' block in the estate configuration")?;
     let mut tf_block = hcl::Block::builder("terraform");
     let mut has_required_providers = false;
-    if let serde_yaml::Value::Mapping(map) = tf_val {
-        for (k, v) in map {
-            let Some(k_str) = k.as_str() else { continue };
-            if k_str == "backend" {
-                if let serde_yaml::Value::Mapping(be_map) = v {
-                    for (be_type, be_config) in be_map {
-                        let Some(be_type_str) = be_type.as_str() else { continue };
-                        if (mode == "local" && be_type_str == "local") || (mode == "cloud" && be_type_str == "gcs") {
-                            let mut be_builder = hcl::Block::builder("backend").add_label(be_type_str);
-                            let mut declares_impersonation = false;
-                            if let serde_yaml::Value::Mapping(c_map) = be_config {
-                                for (ck, cv) in c_map {
-                                    let Some(cks) = ck.as_str() else { continue };
-                                    if let Some(cval) = crate::emit_shared::render_value(cv)
-                                        .map_err(|e| format!("terraform: backend \"{}\", `{}`: {}", be_type_str, cks, e))?
-                                    {
-                                        if cks == "impersonate_service_account" {
-                                            declares_impersonation = true;
-                                        }
-                                        be_builder = be_builder.add_attribute((cks, cval));
-                                    }
-                                }
-                            }
-                            // The state bucket gets the same identity as the
-                            // resources. Without this the backend authenticates
-                            // as the HUMAN while every resource operation runs as
-                            // the service account — a split identity inside one
-                            // `tofu apply`, and a standing requirement that every
-                            // operator keep object access on the state bucket.
-                            //
-                            // Only `gcs`: the `local` backend is a file, and only
-                            // when the estate has not said otherwise, matching how
-                            // `configure_google_provider` yields to a declared
-                            // `billing_project`.
-                            if be_type_str == "gcs" && !declares_impersonation {
-                                if let Some(sa) = &deps.impersonate {
-                                    be_builder = be_builder
-                                        .add_attribute(("impersonate_service_account", sa.clone()));
-                                }
-                            }
-                            tf_block = tf_block.add_block(be_builder.build());
+    // a key is text: the parser reads no other
+    let keyed = |m: &'_ serde_yaml::Mapping| -> Vec<(String, serde_yaml::Value)> {
+        m.iter().filter_map(|(k, v)| k.as_str().map(|k| (k.to_string(), v.clone()))).collect()
+    };
+    let block_of = |what: &str, v: &serde_yaml::Value| -> Result<Vec<(String, serde_yaml::Value)>, String> {
+        match v {
+            serde_yaml::Value::Mapping(m) => Ok(keyed(m)),
+            other => Err(format!("terraform: `{}` is a block, written `{} {{ … }}` — got {}", what, what, crate::emit_shared::got(other))),
+        }
+    };
+    for (k_str, v) in block_of("terraform", tf_val)? {
+        if k_str == "backend" {
+            for (be_type_str, be_config) in block_of("backend", &v)? {
+                // the estate declares a backend per mode; the one of its mode is written
+                if !((mode == "local" && be_type_str == "local") || (mode == "cloud" && be_type_str == "gcs")) {
+                    continue;
+                }
+                let mut be_builder = hcl::Block::builder("backend").add_label(be_type_str.as_str());
+                let mut declares_impersonation = false;
+                for (cks, cv) in block_of(&format!("backend {}", be_type_str), &be_config)? {
+                    if let Some(cval) = crate::emit_shared::render_value(&cv)
+                        .map_err(|e| format!("terraform: backend \"{}\", `{}`: {}", be_type_str, cks, e))?
+                    {
+                        if cks == "impersonate_service_account" {
+                            declares_impersonation = true;
                         }
+                        be_builder = be_builder.add_attribute((cks.as_str(), cval));
                     }
                 }
-            } else if k_str == "required_providers" {
-                has_required_providers = true;
-                if let Some(rp_block) = crate::emit_shared::render_block("required_providers", v, None).map_err(|e| format!("terraform: {}", e))? {
-                    tf_block = tf_block.add_block(rp_block);
+                // The state bucket gets the same identity as the
+                // resources. Without this the backend authenticates
+                // as the HUMAN while every resource operation runs as
+                // the service account — a split identity inside one
+                // `tofu apply`, and a standing requirement that every
+                // operator keep object access on the state bucket.
+                //
+                // Only `gcs`: the `local` backend is a file, and only
+                // when the estate has not said otherwise, matching how
+                // `configure_google_provider` yields to a declared
+                // `billing_project`.
+                if be_type_str == "gcs" && !declares_impersonation {
+                    if let Some(sa) = &deps.impersonate {
+                        be_builder = be_builder.add_attribute(("impersonate_service_account", sa.clone()));
+                    }
                 }
-            } else if let Some(val) = crate::emit_shared::render_value(v).map_err(|e| format!("terraform: `{}`: {}", k_str, e))? {
-                tf_block = tf_block.add_attribute((k_str, val));
+                tf_block = tf_block.add_block(be_builder.build());
             }
+        } else if k_str == "required_providers" {
+            has_required_providers = true;
+            tf_block = tf_block.add_block(crate::emit_shared::render_block("required_providers", &v, None).map_err(|e| format!("terraform: {}", e))?);
+        } else if let Some(val) = crate::emit_shared::render_value(&v).map_err(|e| format!("terraform: `{}`: {}", k_str, e))? {
+            tf_block = tf_block.add_attribute((k_str.as_str(), val));
         }
     }
-    let providers_cfg = config.get("providers").and_then(|v| v.as_mapping());
+    let providers_cfg = match config.get("providers") {
+        None => None,
+        Some(serde_yaml::Value::Mapping(m)) => Some(m),
+        Some(other) => return Err(format!("`providers` is a block, written `providers {{ … }}` — got {}", crate::emit_shared::got(other))),
+    };
     if !has_required_providers {
         if let Some(providers) = providers_cfg {
             let mut rp_builder = hcl::Block::builder("required_providers");
@@ -1534,19 +1614,26 @@ pub(crate) fn emit_providers(
         for (p_name, p_val) in providers {
             let Some(p_name) = p_name.as_str() else { continue };
             let p_view = providers_view.and_then(|v| v.get(serde_yaml::Value::String(p_name.into())));
+            let not_a_provider = |v: &serde_yaml::Value| {
+                format!(
+                    "provider `{}` is a block, written `{} {{ … }}`, or a list of them, one per alias — got {}",
+                    p_name,
+                    p_name,
+                    crate::emit_shared::got(v)
+                )
+            };
             match p_val {
                 serde_yaml::Value::Sequence(seq) => {
                     for (i, item) in seq.iter().enumerate() {
-                        if let serde_yaml::Value::Mapping(m) = item {
-                            let view = p_view.and_then(|v| v.as_sequence()).and_then(|s| s.get(i)).and_then(|v| v.as_mapping());
-                            blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, view, &deps)?);
-                        }
+                        let serde_yaml::Value::Mapping(m) = item else { return Err(not_a_provider(item)) };
+                        let view = p_view.and_then(|v| v.as_sequence()).and_then(|s| s.get(i)).and_then(|v| v.as_mapping());
+                        blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, view, &deps)?);
                     }
                 }
                 serde_yaml::Value::Mapping(m) => {
                     blocks.push(crate::emit_shared::provider_block_from_map(p_name, m, p_view.and_then(|v| v.as_mapping()), &deps)?);
                 }
-                _ => {}
+                other => return Err(not_a_provider(other)),
             }
         }
     }
@@ -1559,6 +1646,7 @@ pub(crate) fn emit_providers(
         if let Slot::Ok(e) = slot {
             if let Body::Attrs(serde_yaml::Value::Mapping(m)) = &e.body {
                 let key = serde_yaml::Value::String("project_id".into());
+                // a project without a text id has no alias: `main.tf` refuses the project
                 if let Some(pid) = m.get(&key).and_then(|v| v.as_str()) {
                     let written = e.rendering.as_ref().filter(|_| rendered).and_then(|r| r.attrs.as_ref()).and_then(|v| v.as_mapping()).and_then(|v| v.get(&key));
                     let project = match written.map(static_rooted) {
@@ -1625,7 +1713,7 @@ pub(crate) fn emit_variables(
         }
         body = body.add_block(blk.build());
     }
-    hcl::to_string(&body.build()).unwrap_or_default()
+    hcl::to_string(&body.build()).expect("a variable block of a type and a description renders")
 }
 
 /// `interface.tf` of a workload estate: what it read from the interface of the organization's estate,
@@ -1742,7 +1830,7 @@ pub(crate) fn emit_tfvars(env: &Env, inputs: &[satz_core::pipeline::DeclaredInpu
             serde_yaml::Value::Bool(b) => b.to_string(),
             // Lists/maps must be HCL, never YAML — the walk rendered these
             // through the expression layer too.
-            other => match crate::emit_shared::render_value(other).map_err(|e| format!("param `{}`: {}", name, e))? {
+            other => match crate::emit_shared::literal_value(other).map_err(|e| format!("param `{}`: {}", name, e))? {
                 Some(expr) => expr.to_string(),
                 None => continue,
             },
@@ -2720,6 +2808,7 @@ mod billing_grant_tests {
             infra_project: String::new(),
             registry: None,
             named: Vec::new(),
+            wrong_param: None,
         }
     }
 
@@ -2787,18 +2876,18 @@ mod inputs_emission_tests {
     #[test]
     fn an_input_keeps_its_name_in_variables_and_tfvars() {
         let mut env: Env = Env::new();
-        env.insert("cost_centre".into(), serde_yaml::Value::String("4711".into()));
+        env.insert("cost_center".into(), serde_yaml::Value::String("4711".into()));
         env.insert("retention_days".into(), serde_yaml::Value::Number(7.into()));
         env.insert("customer_domain".into(), serde_yaml::Value::String("example.com".into()));
-        let inputs = vec![input("cost_centre", serde_yaml::Value::String("4711".into()), Some("the cost center")), input("retention_days", serde_yaml::Value::Number(7.into()), None)];
+        let inputs = vec![input("cost_center", serde_yaml::Value::String("4711".into()), Some("the cost center")), input("retention_days", serde_yaml::Value::Number(7.into()), None)];
         let mut descriptions = std::collections::BTreeMap::new();
         descriptions.insert("customer_domain".to_string(), "The domain".to_string());
         let vars = super::emit_variables(&env, &descriptions, &inputs);
-        assert!(vars.contains("variable \"cost_centre\" {\n  type = string\n  description = \"the cost center\"\n}"), "{}", vars);
+        assert!(vars.contains("variable \"cost_center\" {\n  type = string\n  description = \"the cost center\"\n}"), "{}", vars);
         assert!(vars.contains("variable \"retention_days\" {\n  type = number\n}"), "{}", vars);
         assert!(vars.contains("variable \"customer-domain\" {\n  type = string\n  description = \"The domain\"\n}"), "{}", vars);
         let tfvars = super::emit_tfvars(&env, &inputs).expect("the params render");
-        assert!(tfvars.contains("cost_centre = \"4711\"\n") && tfvars.contains("retention_days = 7\n") && tfvars.contains("customer-domain = \"example.com\"\n"), "{}", tfvars);
+        assert!(tfvars.contains("cost_center = \"4711\"\n") && tfvars.contains("retention_days = 7\n") && tfvars.contains("customer-domain = \"example.com\"\n"), "{}", tfvars);
     }
 }
 
@@ -2925,5 +3014,213 @@ mod value_refusal_tests {
         assert!(tfvars.contains("note = \"\\nline one\\nline two\\n\"\n"), "{}", tfvars);
         hcl::parse(&tf).unwrap_or_else(|e| panic!("main.tf: {}\n{}", e, tf));
         hcl::parse(&tfvars).unwrap_or_else(|e| panic!("terraform.tfvars: {}\n{}", e, tfvars));
+    }
+
+    /// A project's `name`, `billing_account` and parent are written as the estate wrote
+    /// them: a name that is not text is not replaced by the id, a billing account that
+    /// is not text not by the estate's, and `org` is the organization.
+    #[test]
+    fn a_project_writes_the_name_the_account_and_the_organization_it_states() {
+        let (tf, _) = emitted("google_project {\n  app {\n    project_id      = \"acme-app-001\"\n    name            = 4711\n    billing_account = 5\n    org             = \"222222222222\"\n  }\n}\n").expect("scalars");
+        assert!(tf.contains("name = 4711") && !tf.contains("name = \"acme-app-001\""), "{}", tf);
+        assert!(tf.contains("billing_account = 5"), "{}", tf);
+        assert!(tf.contains("org_id = \"222222222222\"") && !tf.contains("org_id = \"123456789012\""), "{}", tf);
+        // a project that states none of them takes the id, and the organization it stands in
+        let (tf, _) = emitted("google_project {\n  app {\n    project_id = \"acme-app-001\"\n  }\n}\n").expect("the defaults");
+        assert!(tf.contains("name = \"acme-app-001\"") && tf.contains("org_id = \"123456789012\"") && !tf.contains("billing_account"), "{}", tf);
+        let e = emitted("google_project {\n  app {\n    project_id = \"acme-app-001\"\n    org        = \"222222222222\"\n    org_id     = \"222222222222\"\n  }\n}\n").expect_err("two parents");
+        assert!(e.contains("google_project.app: `org` and `org_id` both state the organization"), "{}", e);
+        let body = "google_project {\n  app {\n    project_id = 4711\n  }\n}\n";
+        let e = emitted(body).expect_err("an id is text");
+        assert_eq!(e, format!("main.satz:{}: google_project.app: `project_id` is text, got the number 4711 — a project id is written in quotes (\"acme-app-001\")", line_of(body, "app {")));
+    }
+
+    /// A list or a map on a project is the attribute it is — the schema says what is a
+    /// block, as for every other resource — and a list on a block key holds objects.
+    #[test]
+    fn a_list_attribute_on_a_project_is_written_and_a_block_holds_objects() {
+        let (tf, _) = emitted("google_project {\n  app {\n    project_id = \"acme-app-001\"\n    labels     = { team = \"a\" }\n    tags       = { \"123456789012/env\" = \"prod\" }\n  }\n}\n").expect("two maps");
+        assert!(tf.contains("tags = {\n    \"123456789012/env\" = \"prod\"\n  }"), "a map attribute is no block: {}", tf);
+        assert!(tf.contains("labels = {\n    \"team\" = \"a\"\n  }"), "{}", tf);
+        // the list is written — the shape check then names it against the schema's type
+        let src = format!("{}{}", HEAD, "google_project {\n  app {\n    project_id = \"acme-app-001\"\n    tags       = [\"a\", \"b\"]\n  }\n}\n");
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let fe = satz_core::pipeline::compile_estate("main.satz", &src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let mut ctx = EmitCtx::from_front_end(&fe);
+        ctx.registry = Some(&reg);
+        let out = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &ctx).expect("writes");
+        assert!(out.main_tf.contains("tags = [\n    \"a\",\n    \"b\"\n  ]"), "{}", out.main_tf);
+        assert!(out.wrong_shapes.iter().any(|w| w.address == "google_project.app" && w.attribute == "tags" && w.got == "list"), "{:?}", out.wrong_shapes);
+
+        let bucket = |rule: &str| format!("google_storage_bucket {{\n  logs {{\n    name           = \"acme-logs\"\n    location       = \"EU\"\n    lifecycle_rule = {}\n  }}\n}}\n", rule);
+        let body = bucket("[\"x\", 5]");
+        let e = emitted(&body).expect_err("a scalar is no block");
+        assert_eq!(
+            e,
+            format!("main.satz:{}: google_storage_bucket.logs: `lifecycle_rule` is a block, and a list on it holds one object `{{ … }}` per block — got the text \"x\" in the list", line_of(&body, "logs {"))
+        );
+        let e = emitted(&bucket("{ action = [1] condition { age = 30 } }")).expect_err("nested");
+        assert!(e.contains("google_storage_bucket.logs: `lifecycle_rule`: `action` is a block, and a list on it holds one object `{ … }` per block — got the number 1 in the list"), "{}", e);
+        let e = emitted(&bucket("{ action { type = \"Delete\" } condition = \"x\" }")).expect_err("a text is no block");
+        assert!(e.contains("`lifecycle_rule`: `condition` is a block, written `condition { … }` — got the text \"x\""), "{}", e);
+        // a list of objects is one block each, as it was
+        let (tf, _) = emitted(&bucket("[{ action { type = \"Delete\" } condition { age = 30 } }, { action { type = \"Delete\" } condition { age = 60 } }]")).expect("two rules");
+        assert_eq!(tf.matches("lifecycle_rule {").count(), 2, "{}", tf);
+    }
+
+    /// An empty `"import-id"` adopts nothing, on every kind of resource and entry.
+    #[test]
+    fn an_empty_import_id_adopts_nothing_anywhere() {
+        let body = "google_folder {\n  finance {\n    display_name = \"Finance\"\n    \"import-id\"  = \"\"\n  }\n}\n\
+                    google_project {\n  app {\n    project_id      = \"acme-app-001\"\n    \"import-id\"     = \"\"\n    project_service = [{ service = \"storage.googleapis.com\" \"import-id\" = \"\" }]\n\
+                    google_storage_bucket {\n      logs {\n        name        = \"acme-logs\"\n        location    = \"EU\"\n        \"import-id\" = \"\"\n      }\n    }\n  }\n}\n\
+                    google_cloud_identity_group {\n  auditors {\n    \"import-id\" = \"\"\n    member      = [{ id = \"user:a@example.com\" \"import-id\" = \"\" }]\n  }\n}\n";
+        let src = format!("{}{}", HEAD, body);
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let fe = satz_core::pipeline::compile_estate("main.satz", &src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let mut ctx = EmitCtx::from_front_end(&fe);
+        ctx.registry = Some(&reg);
+        let out = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &ctx).expect("writes");
+        assert_eq!(out.imports_tf, "", "no import block for an empty id");
+        for address in ["google_folder\" \"finance", "google_project\" \"app", "google_storage_bucket\" \"logs", "google_project_service\" \"app_storage_googleapis_com", "google_cloud_identity_group\" \"auditors", "google_cloud_identity_group_membership"] {
+            assert!(out.main_tf.contains(address), "{} is created: {}", address, out.main_tf);
+        }
+        // and a written id is the import, on the same five
+        let fe = satz_core::pipeline::compile_estate("main.satz", &src.replace("\"import-id\" = \"\"", "\"import-id\" = \"x/1\"").replace("\"import-id\"  = \"\"", "\"import-id\"  = \"x/1\"").replace("\"import-id\"     = \"\"", "\"import-id\"     = \"x/1\""), &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let out = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &ctx).expect("writes");
+        assert_eq!(out.imports_tf.matches("id = \"x/1\"").count(), 6, "{}", out.imports_tf);
+    }
+
+    /// An entry of `project_service`, of a group's member lists and of `lifecycle` that is
+    /// in no form satz reads is refused at the resource, naming the forms it takes.
+    #[test]
+    fn a_malformed_entry_is_refused_and_never_left_out() {
+        let project = |rest: &str| format!("google_project {{\n  app {{\n    project_id = \"acme-app-001\"\n    {}\n  }}\n}}\n", rest);
+        let group = |rest: &str| format!("google_cloud_identity_group {{\n  auditors {{\n    {}\n  }}\n}}\n", rest);
+        for (body, address, says) in [
+            (project("project_service = [3]"), "google_project.app", "an entry of `project_service` is a service in quotes (\"compute.googleapis.com\") or an object `{ service = \"compute.googleapis.com\" … }` — got the number 3"),
+            (project("project_service = [{ disable_on_destroy = false }]"), "google_project.app", "— this object names no `service`"),
+            (project("project_service = [{ service = 5 }]"), "google_project.app", "— `service` is text, got the number 5"),
+            (project("project_service = \"compute.googleapis.com\""), "google_project.app", "`project_service` is a list of services (`project_service = [\"compute.googleapis.com\"]`) — got the text \"compute.googleapis.com\""),
+            (project("lifecycle = 3"), "google_project.app", "`lifecycle` is a block, written `lifecycle { … }` — got the number 3"),
+            (project("lifecycle {\n      ignore_changes = [5]\n    }"), "google_project.app", "`lifecycle.ignore_changes`: an entry is an attribute name or a reference in quotes (\"labels\", \"google_folder.x.name\") — got the number 5"),
+            (project("lifecycle {\n      ignore_changes = [\"a b c\"]\n    }"), "google_project.app", "`lifecycle.ignore_changes`: an entry is an attribute name or a reference in quotes (\"labels\", \"google_folder.x.name\") — `a b c` is neither: "),
+            (project("lifecycle {\n      ignore_changes = 7\n    }"), "google_project.app", "`lifecycle.ignore_changes` is a list of attribute names or references in quotes, or one word (\"all\") — got the number 7"),
+            (group("member = [5]"), "google_cloud_identity_group.auditors", "`member`: an entry is a member in quotes (\"user:a@example.com\") or an object `{ id = \"user:a@example.com\" \"import-id\" = \"…\" }` — got the number 5"),
+            (group("manager = [{ role = \"x\" }]"), "google_cloud_identity_group.auditors", "`manager`: an entry is a member in quotes (\"user:a@example.com\") or an object `{ id = \"user:a@example.com\" \"import-id\" = \"…\" }` — this object has no `id`"),
+            (group("owner = { id = \"user:b@example.com\" }"), "google_cloud_identity_group.auditors", "`owner` is a list of members, or one member in quotes — got a block"),
+            (group("email = 5"), "google_cloud_identity_group.auditors", "`email` is text, got the number 5 — a group's address is written in quotes (\"team@example.com\")"),
+            (group("lifecycle = \"x\""), "google_cloud_identity_group.auditors", "`lifecycle` is a block, written `lifecycle { … }` — got the text \"x\""),
+            ("google_folder {\n  ops {\n    display_name = \"Ops\"\n    lifecycle    = 5\n  }\n}\n".to_string(), "google_folder.ops", "`lifecycle` is a block, written `lifecycle { … }` — got the number 5"),
+            ("google_storage_bucket {\n  logs {\n    name      = \"acme-logs\"\n    location  = \"EU\"\n    lifecycle = 5\n  }\n}\n".to_string(), "google_storage_bucket.logs", "`lifecycle` is a block, written `lifecycle { … }` — got the number 5"),
+        ] {
+            let e = emitted(&body).expect_err(&body);
+            assert!(e.starts_with("main.satz:") && e.contains(&format!(": {}: ", address)) && e.contains(says), "{}\n{}", e, body);
+        }
+        // the forms that are taken are written
+        let (tf, _) = emitted(&format!(
+            "{}{}",
+            project("project_service = [\"logging.googleapis.com\", { service = \"storage.googleapis.com\" disable_on_destroy = false }]\n    lifecycle {\n      ignore_changes  = [\"labels\", \"billing_account\"]\n      prevent_destroy = true\n    }"),
+            group("member = [\"user:a@example.com\", { id = \"user:b@example.com\" }]\n    owner  = \"user:c@example.com\"\n    display_name = 7\n    lifecycle {\n      ignore_changes = \"all\"\n    }")
+        ))
+        .expect("the forms satz reads");
+        assert!(tf.contains("ignore_changes = [\n      labels,\n      billing_account\n    ]") && tf.contains("prevent_destroy = true"), "{}", tf);
+        assert!(tf.contains("service = \"logging.googleapis.com\"") && tf.contains("disable_on_destroy = false"), "{}", tf);
+        assert_eq!(tf.matches("resource \"google_cloud_identity_group_membership\"").count(), 3, "{}", tf);
+        assert!(tf.contains("ignore_changes = all"), "{}", tf);
+        assert!(tf.contains("display_name = 7") && !tf.contains("display_name = \"auditors\""), "a name in another form is written, not replaced: {}", tf);
+    }
+
+    /// A param the emitter writes as text — the organization's id — bound as a number is
+    /// refused, never written as nothing.
+    #[test]
+    fn a_param_written_as_text_and_bound_as_a_number_is_refused() {
+        let src = "estate t\n\nparams {\n  customer_organization_id = 123456789012\n}\n\ngoogle_folder {\n  ops {\n    display_name = \"Ops\"\n  }\n}\n";
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let fe = satz_core::pipeline::compile_estate("main.satz", src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let e = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &EmitCtx::from_front_end(&fe)).err().expect("a number is no id");
+        assert_eq!(e, "param `customer_organization_id` is text, got the number 123456789012 — write the value in quotes: it is written to the HCL code as text");
+        assert!(!e.contains("organizations/\""));
+    }
+
+    /// A project grant outside a project is written to the provider's own project and
+    /// reported; a folder grant outside a folder has nothing to be on.
+    #[test]
+    fn a_grant_map_outside_its_node_is_reported_or_refused() {
+        let src = format!("{}google_project_iam_member {{\n  \"group:a@example.com\" = [\"roles/viewer\"]\n}}\n", HEAD);
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let fe = satz_core::pipeline::compile_estate("main.satz", &src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let mut ctx = EmitCtx::from_front_end(&fe);
+        ctx.registry = Some(&reg);
+        let out = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &ctx).expect("writes");
+        assert!(out.main_tf.contains("project = \"\""), "{}", out.main_tf);
+        assert!(matches!(out.unscoped.as_slice(), [u] if u.scope == "project" && u.address.starts_with("google_project_iam_member.iam_group_a_example_com_") && u.origin.is_some()), "{:?}", out.unscoped);
+        let e = emitted("google_folder_iam_member {\n  \"group:a@example.com\" = [\"roles/viewer\"]\n}\n").expect_err("no folder");
+        assert!(e.starts_with("main.satz:") && e.contains("the member map stands inside no folder, so the grant has nothing to be on"), "{}", e);
+    }
+
+    /// A `${…}` a param holds is literal text in `terraform.tfvars`, where no template is
+    /// read, and the interpolation it is where the param is spliced into `main.tf`.
+    #[test]
+    fn a_template_marker_in_a_param_is_literal_in_the_tfvars() {
+        let src = "estate t\n\nparams {\n  customer_organization_id = \"123456789012\"\n  greeting = \"a ${{local.x}} %{{ if y }}b%{{ endif }} $${{z}}\"\n  several  = [\"${{local.x}}\", \"plain\"]\n  keyed    = { k = \"%{{ if y }}\" }\n}\n\ngoogle_folder {\n  ops {\n    display_name = greeting\n  }\n}\n";
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let fe = satz_core::pipeline::compile_estate("main.satz", src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let tfvars = emit_tfvars(&fe.tfvars, &fe.inputs).expect("the params render");
+        assert!(tfvars.contains("greeting = \"a $${local.x} %%{ if y }b%%{ endif } $$${z}\"\n"), "{}", tfvars);
+        assert!(tfvars.contains("\"$${local.x}\"") && tfvars.contains("\"%%{ if y }\"") && tfvars.contains("\"plain\""), "{}", tfvars);
+        let body = hcl::parse(&tfvars).unwrap_or_else(|e| panic!("terraform.tfvars: {}\n{}", e, tfvars));
+        let greeting = body.attributes().find(|a| a.key() == "greeting").expect("the param");
+        assert!(matches!(greeting.expr(), hcl::Expression::String(s) if s == "a ${local.x} %{ if y }b%{ endif } $${z}"), "the text reads back character for character: {:?}", greeting.expr());
+        // in main.tf the same value is the template it is
+        let mut ctx = EmitCtx::from_front_end(&fe);
+        ctx.registry = Some(&reg);
+        let out = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &ctx).expect("writes");
+        assert!(out.main_tf.contains("display_name = \"a ${local.x} %{ if y }b%{ endif } $${z}\""), "{}", out.main_tf);
+    }
+
+    /// `providers.tf` refuses what is not a block where it reads one.
+    #[test]
+    fn a_backend_or_a_provider_that_is_no_block_is_refused() {
+        let providers = |config: &str| {
+            let src = format!("estate t\n\nparams {{\n  customer_organization_id = \"123456789012\"\n}}\n\n{}\n", config);
+            let reg = crate::corpus::registry();
+            let resolver = crate::EstateResolver { registry: &reg };
+            let fe = satz_core::pipeline::compile_estate("main.satz", &src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+            emit_providers(&fe.config, &Folded { slots: Default::default() }, &fe.env, &Default::default(), &Default::default(), None)
+        };
+        let e = providers("terraform {\n  backend = 5\n}").expect_err("a number");
+        assert_eq!(e, "terraform: `backend` is a block, written `backend { … }` — got the number 5");
+        let e = providers("terraform {\n  backend {\n    local = \"terraform.tfstate\"\n  }\n}").expect_err("a text");
+        assert_eq!(e, "terraform: `backend local` is a block, written `backend local { … }` — got the text \"terraform.tfstate\"");
+        let e = providers("terraform {\n  backend {\n    local { path = \"terraform.tfstate\" }\n  }\n}\n\nproviders {\n  google = 5\n}").expect_err("a provider");
+        assert_eq!(e, "provider `google` is a block, written `google { … }`, or a list of them, one per alias — got the number 5");
+        let tf = providers("terraform {\n  backend {\n    local { path = \"terraform.tfstate\" }\n  }\n}\n\nproviders {\n  google {\n    region = \"europe-west3\"\n  }\n}").expect("blocks");
+        assert!(tf.contains("backend \"local\"") && tf.contains("provider \"google\""), "{}", tf);
+    }
+
+    /// An organization policy's rule that is no object, and a billing account bound as a
+    /// number, are refused at the resource that reads them.
+    #[test]
+    fn a_rule_that_is_no_object_and_a_billing_account_that_is_no_text_are_refused() {
+        let body = "google_org_policy_policy {\n  p {\n    name = \"compute.managed.requireOsLogin\"\n    spec {\n      rules = [\"x\"]\n    }\n  }\n}\n";
+        let e = emitted(body).expect_err("a rule is an object");
+        assert_eq!(e, format!("main.satz:{}: google_org_policy_policy.p: `spec.rules`: a rule is an object `{{ … }}` — got the text \"x\"", line_of(body, "p {")));
+
+        let src = "estate t\n\nparams {\n  customer_organization_id = \"123456789012\"\n  billing_account_infra    = 5\n}\n\ngoogle_billing_account_iam_member {\n  \"group:a@example.com\" = [\"roles/billing.viewer\"]\n}\n";
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let fe = satz_core::pipeline::compile_estate("main.satz", src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+        let e = emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &EmitCtx::from_front_end(&fe)).err().expect("a number is no account");
+        let line = src.lines().position(|l| l.contains("group:a@example.com")).expect("the line is in the source") + 1;
+        assert_eq!(
+            e,
+            format!("main.satz:{}: google_billing_account_iam_member.group:a@example.com: param `billing_account_infra` is text, got the number 5 — a billing account id is written in quotes (\"012345-6789AB-CDEF01\")", line)
+        );
     }
 }

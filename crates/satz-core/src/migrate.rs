@@ -293,32 +293,6 @@ fn emit_entries(m: &serde_yaml::Mapping, out: &mut String, indent: usize) -> Res
     Ok(())
 }
 
-/// Keys that look like a shorthand type name but are not: Satz's own block
-/// keywords, and the one attribute (`project_service`) a project body carries
-/// as a list.
-///
-/// `folder` and `project` are deliberately NOT here. They are structural in
-/// Satz, but structure is not a reason to invent a bare keyword — they are real
-/// Terraform types (`google_folder`, `google_project`) and Satz names every type
-/// in full, so the short spelling gets rewritten like any other.
-const NEVER_A_TYPE_KEY: &[&str] = &[
-    "params",
-    "private",
-    "terraform",
-    "providers",
-    "backend",
-    "hcl",
-    "claim",
-    "question",
-    "action",
-    "offers",
-    "notice",
-    "export",
-    "interface",
-    "suppress",
-    "project_service",
-];
-
 /// Give a shorthand resource key its provider prefix (`folder` →
 /// `google_folder`).
 ///
@@ -329,9 +303,21 @@ const NEVER_A_TYPE_KEY: &[&str] = &[
 /// `is_type` answers from the provider schemas — a key is only rewritten when
 /// the prefixed form is a real type and the bare form is not, so `labels { … }`
 /// is left alone.
+///
+/// A word that is Satz's own is never a shorthand, whatever type the provider has
+/// under its prefixed name, and the parser says which words those are: one it reads as
+/// the start of a statement where the line stands (`satz::bare_word_is_a_key`), and a key
+/// it reads itself in a project's body (`pipeline::satz_body_key` — `project_service`,
+/// beside which `google_project_service` is a type).
+///
+/// `folder` and `project` are neither. They are structural in Satz, but structure is no
+/// reason for a bare keyword — they are real Terraform types (`google_folder`,
+/// `google_project`) and Satz names every type in full, so the short spelling is
+/// rewritten like any other.
 pub fn normalize_type_keys(satz: &str, is_type: &dyn Fn(&str) -> bool) -> String {
-    fn full(ident: &str, is_type: &dyn Fn(&str) -> bool) -> Option<String> {
-        if NEVER_A_TYPE_KEY.contains(&ident) || is_type(ident) {
+    fn full(ident: &str, top_level: bool, is_type: &dyn Fn(&str) -> bool) -> Option<String> {
+        let satz_s_own = !crate::satz::bare_word_is_a_key(ident, top_level, true) || crate::pipeline::satz_body_key("google_project", ident);
+        if satz_s_own || is_type(ident) {
             return None;
         }
         let prefixed = format!("google_{}", ident);
@@ -351,7 +337,7 @@ pub fn normalize_type_keys(satz: &str, is_type: &dyn Fn(&str) -> bool) -> String
                 && ident.chars().next().is_some_and(|c| c.is_ascii_lowercase())
                 && ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if is_ident {
-                if let Some(f) = full(ident, is_type) {
+                if let Some(f) = full(ident, indent.is_empty(), is_type) {
                     out.push_str(indent);
                     out.push_str(&f);
                     out.push_str(" {");
@@ -673,6 +659,32 @@ mod type_key_tests {
         assert!(out.starts_with("params {"), "{}", out);
         assert!(out.contains("\nterraform {"), "{}", out);
         assert!(out.contains("\nproviders {"), "{}", out);
+    }
+
+    /// Which words are Satz's own is the parser's answer, so a provider type under the
+    /// prefixed name of one — `google_project_service` is real — changes nothing: every
+    /// statement keyword stays where it opens its statement, and `project_service` stays
+    /// in a project's body. A statement keyword that is a plain key inside a body
+    /// (`action { … }` of a lifecycle rule) is a key like any other.
+    #[test]
+    fn a_word_the_parser_reads_itself_is_no_shorthand_whatever_the_provider_has() {
+        let every_type = |_: &str| true;
+        let prefixed_only = |t: &str| t.strip_prefix("google_").is_some_and(|w| crate::satz::STATEMENT_KEYWORDS.contains(&w) || matches!(w, "project_service" | "project" | "x"));
+        for kw in crate::satz::STATEMENT_KEYWORDS {
+            if crate::satz::bare_word_is_a_key(kw, true, true) {
+                continue;
+            }
+            let src = format!("{} {{\n}}\n", kw);
+            assert_eq!(normalize_type_keys(&src, &prefixed_only), src, "`{}` opens a statement at the top level", kw);
+        }
+        let src = "google_project {\n  p {\n    project_service {\n    }\n  }\n}\n";
+        assert_eq!(normalize_type_keys(src, &prefixed_only), src);
+        // a statement keyword the parser reads as a key inside a body is rewritten when a type answers to it
+        assert!(crate::satz::bare_word_is_a_key("action", false, true));
+        let out = normalize_type_keys("google_x {\n  r {\n    action {\n    }\n  }\n}\n", &prefixed_only);
+        assert!(out.contains("    google_action {"), "{}", out);
+        // and a type that exists under the bare name is never prefixed
+        assert_eq!(normalize_type_keys(src, &every_type), src);
     }
 
     /// A nested attribute block no `google_` type shadows must be left alone.

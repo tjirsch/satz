@@ -94,9 +94,23 @@ pub struct Candidate {
 
 impl Candidate {
     fn of(e: Entity) -> Self {
-        let position = position(&e).to_vec();
+        // a grant map with a scope pin is refused for the node it stands under
+        let position = if pinned_grant(&e.addr).is_some() { e.node_path.clone() } else { position(&e).to_vec() };
         Candidate { body: e.body, position, provenance: e.provenance }
     }
+}
+
+/// The scope pin and the member of a grant map that names its own scope
+/// (`bucket = "logs"` beside the members): `("bucket=logs", "group:a@example.com")`.
+/// `None` for every other address — a grant on the node it is written in carries that
+/// node in its address, and a grant on the organization or the billing account none.
+pub fn pinned_grant(addr: &Address) -> Option<(&str, &str)> {
+    addr.label.split_once(crate::pipeline::GRANT_SCOPE_SEP).filter(|(prefix, _)| prefix.contains('='))
+}
+
+/// The innermost project of a structural position, by its label.
+pub fn enclosing_project(node_path: &[String]) -> Option<&str> {
+    node_path.iter().rev().find_map(|step| step.strip_prefix("project:"))
 }
 
 /// The part of an entity's structural position that belongs to its identity: the
@@ -132,11 +146,24 @@ impl Conflict {
         self.candidates.windows(2).all(|w| w[0].body == w[1].body)
     }
 
-    /// The conflict in one line, naming every site: disagreeing bodies, or one body
-    /// under several parents.
+    /// The conflict in one line, naming every site: disagreeing bodies, one body
+    /// under several parents, or one pinned grant map under several projects.
     pub fn message(&self) -> String {
         let site = |s: &Span| format!("{}:{}", s.file, s.line);
-        if self.is_positional() {
+        if let (Some((pin, member)), true) = (pinned_grant(&self.addr), self.candidates.iter().all(|c| matches!(c.body, Body::Grant(_)))) {
+            let places: Vec<String> = self
+                .candidates
+                .iter()
+                .map(|c| format!("under {} ({})", position_text(&c.position), c.provenance.iter().map(site).collect::<Vec<_>>().join(", ")))
+                .collect();
+            format!(
+                "{} `{}`, member {}: the grant map is declared under different projects — {}; a grant map that names its scope is written through the provider of the project it stands in, and one binding is written once, so declare it in one of them",
+                self.addr.tf_type,
+                pin,
+                member,
+                places.join(", ")
+            )
+        } else if self.is_positional() {
             let places: Vec<String> = self
                 .candidates
                 .iter()
@@ -200,7 +227,7 @@ fn merge_slot(class: MergeClass, a: Slot, b: Slot) -> Slot {
             }
             Slot::Bottom(c1)
         }
-        (Slot::Ok(mut ea), Slot::Ok(eb)) => match class {
+        (Slot::Ok(mut ea), Slot::Ok(mut eb)) => match class {
             MergeClass::Grant => {
                 // Union of edges — additive, conflict-free by construction.
                 let (mut ga, gb) = match (ea.body, eb.body) {
@@ -216,6 +243,17 @@ fn merge_slot(class: MergeClass, a: Slot, b: Slot) -> Slot {
                         return Slot::Bottom(c);
                     }
                 };
+                // A grant map with a scope pin has one address wherever it stands, and
+                // the emitter writes it through the provider of the project around it:
+                // under two projects it is one binding with two providers, which the
+                // first declaration would decide.
+                if pinned_grant(&ea.addr).is_some() && enclosing_project(&ea.node_path) != enclosing_project(&eb.node_path) {
+                    ea.body = Body::Grant(ga);
+                    eb.body = Body::Grant(gb);
+                    let mut c = Conflict { addr: ea.addr.clone(), candidates: vec![Candidate::of(ea)] };
+                    absorb(&mut c, Candidate::of(eb));
+                    return Slot::Bottom(c);
+                }
                 ga.extend(gb);
                 ea.body = Body::Grant(ga);
                 ea.provenance.extend(eb.provenance);

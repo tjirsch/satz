@@ -371,6 +371,16 @@ value = "${{google_project.x.project_id}}"   # a literal Terraform reference
 **`{x}` interpolates a param; `{{` is a literal brace.** A lone `}` is literal text; only
 `{` must be doubled.
 
+**A `${…}` or `%{…}` in a value is a Terraform template sequence in `main.tf`** and is
+written as it stands, wherever the text came from — a param spliced into a value brings
+its sequences with it. It ends at its own `}`: a `}` inside a string of the expression
+(`${replace(x, "}", "")}`) and the braces of an object (`${jsonencode({ a = 1 })}`)
+do not end it. `$${…}` and `%%{…}` are the two characters and start nothing. In
+`terraform.tfvars` no template is read, so a param's value is written there as literal
+text: `${` as `$${`, `%{` as `%%{`. The text around a sequence, and text without one, is
+escaped as HCL escapes it — a quote, a backslash, a line break, a tab, and any other
+control character as `\u00XX`.
+
 **A reference must name something the estate writes.** Every `${{…}}` is checked
 against what was actually written — including a project's expanded services and
 an exploded grant, which are addresses satz writes to the HCL code that the estate
@@ -809,8 +819,9 @@ are otherwise indistinguishable from a nested attribute block such as
 **A resource type followed by a label is one resource.** At the top level of a file
 `google_storage_bucket logs { … }` is the resource `google_storage_bucket { logs { … } }`
 writes, for `google_folder` and `google_project` as for every other type. Inside a
-`google_folder { … }` map an entry is a folder's label and its body, `<label> { … }` or
-`"<label>" { … }`; an entry of two words, `<word> "<label>" { … }`, is refused at its line.
+`google_folder { … }` or a `google_project { … }` map an entry is a folder's or a project's
+label and its body, `<label> { … }` or `"<label>" { … }`; an entry of two words,
+`<word> "<label>" { … }`, is refused at its line.
 
 **The keys inside a resource body are the schema's too**, level by level: an
 argument or block the provider does not have is a parse error naming the file,
@@ -818,20 +829,24 @@ the line and the key. A block's own body is checked the same way
 (`spec { … }` of an organization policy, `condition { … }` under its rules); what an
 attribute carries is a value, so the keys of a `labels` map are the estate's
 own. A repeated block is written as a list of objects (below): on a key the schema
-declares as a block each object of the list is one block of that name, and its keys
-are checked as the block's are; the keys of an object in a list on any other key
-are the estate's own, and so are the entries of a list a param holds. Ten keys are satz's rather than the provider's and are written in any body
+declares as a block each object of the list is one block of that name, and one object
+written with `=` (`lifecycle_rule = { … }`) is one block; its keys
+are checked as the block's are, and anything in the list that is not an object is refused.
+The keys of an object on any other key, alone or in a list,
+are the estate's own, and so are the entries of a list a param holds. A list or a map on
+a key the schema declares as an attribute is written as that attribute, on a project as
+on every other resource. Ten keys are satz's rather than the provider's and are written in any body
 they belong to:
 
 | key | what it is |
 | --- | --- |
 | `"import-id"` | the live id of the resource this block adopts — it becomes an `import` block (§6.7) |
-| `lifecycle` | Terraform's meta-argument, written to the HCL code as the estate writes it |
+| `lifecycle` | Terraform's meta-argument, a block written to the HCL code as the estate writes it; `ignore_changes` and `replace_triggered_by` are a list of attribute names or references in quotes (`["labels"]`), or one word (`"all"`) |
 | `provider` | Terraform's meta-argument, written as a reference (`google.google`) |
 | `private` | `true` keeps the resource out of the interface: `export … = all <type>` skips it and an export naming it is refused (§6.17); never written |
-| `project_service` | on `google_project`: the APIs to enable, one `google_project_service` each |
-| `org` | on `google_project`: the organization the project states as its parent |
-| `member`, `manager`, `owner` | on `google_cloud_identity_group`: the memberships to create (§6.4) |
+| `project_service` | on `google_project`: the APIs to enable, one `google_project_service` each — a list whose entries are a service in quotes or an object `{ service = "…" … }` with the service's own arguments |
+| `org` | on `google_project`: the organization the project states as its parent, written as `org_id`; a project states `org` or `org_id`, not both |
+| `member`, `manager`, `owner` | on `google_cloud_identity_group`: the memberships to create (§6.4) — a list whose entries are a member in quotes or an object `{ id = "…" "import-id" = "…" }`, or one member in quotes |
 | `email` | on `google_cloud_identity_group`: the group address, where the label is not it |
 
 The only bare block keywords are Satz's own: `estate`, `pack`, `params`, `inputs`, `locals`,
@@ -1258,6 +1273,17 @@ grant, `project` on a map inside a project) is refused.
 `google_billing_account_iam_member` is the exception: its `billing_account_id` is estate-wide, pinned once and defaulting to
 `billing_account_infra`, not per-map.
 
+A map that writes its scope is written through the provider of the project it stands in
+(§6.8), and through the estate's `google` provider outside one. The same map — one scope,
+one member — under two different projects is one binding with two providers: refused at
+the second in one file, and a composition conflict across files, naming both. Declare it
+in one of them. Under one project, or under folders alone, it folds like every grant.
+
+A `google_project_iam_member` map outside a project is written with an empty `project`,
+which the provider reads as its own: the grant goes to the project the provider block
+names, and the transpile warns at the map. A `google_folder_iam_member` map outside a
+folder is refused; write it inside the folder, or name the folder in the map.
+
 **`each` inside a grant map** writes one map per entry of a list param: the scope
 attribute and the member keys read the entry (`{each.<field>}` in a key or a string, a bare
 `each.<field>` as a value), and a list param stands for the roles. The grants take their
@@ -1478,6 +1504,11 @@ grant list, a service in `project_service`, a member of a group — the entry
 takes its object form and carries the id there. An IAM binding declared with
 and without an id (a pack's grant that the estate adopts) is one resource;
 two different ids for the same binding is an error.
+
+An `"import-id"` is text. The empty one, `"import-id" = ""`, adopts nothing: the resource
+or the entry is written without an `import` block and created — which is how a pack
+that takes an id from a list entry (`"import-id" = each.import_id`) creates the entries
+that name none.
 
 You rarely write these by hand: `satz adopt <estate>` resolves the live ids of
 everything the estate declares — folders by display name under their parent,
@@ -3476,6 +3507,7 @@ add-preset presets/organization-budget.satz: line 9 uses `presets/organization-b
 `terraform` is declared twice — one block per estate
 google_org_policy_policy.p is declared twice in this file with different bodies (first at line 7)
 `whatever "team" { … }` inside a `google_folder` map: an entry there is a folder's label and its body, `team { … }` or `"team" { … }` — `whatever` before the label is read by nothing; delete it
+`whatever "app" { … }` inside a `google_project` map: an entry there is a project's label and its body, `app { … }` or `"app" { … }` — `whatever` before the label is read by nothing; delete it
 google_storage_bucket lifecycle_rule: unknown key `bogus_key` — the provider schema names no such argument or block here
 write: two resources write the same address `google_folder.a_b` (main.satz:15 and main.satz:18) — one would silently overwrite the other in main.tf
 google_folder.shared is declared twice in this file under different parents: under folder "alpha" at line 17 and under folder "beta" here — one address is one resource, so give each its own label
@@ -3486,9 +3518,30 @@ suppress google_org_policy_policy "x" matches nothing — stale suppression (typ
 suppress … role on google_organization_iam_member "group:x@example.com": the address is in conflict (⊥); suppress the whole member or resolve the conflict first
 <type>.<label>: 2 disagreeing definitions — a.satz:12, b.satz:40   (under `composition conflicts`, at each site)
 <type>.<label>: declared under 2 different parents — under folder "alpha" (a.satz:12), under folder "beta" (b.satz:40); one address is one resource, so give each its own label   (under `composition conflicts`, at each site)
+google_storage_bucket_iam_member `bucket=acme-logs`, member group:a@example.com: the grant map is declared under different projects — under project "app" (a.satz:12), under the top level (b.satz:40); a grant map that names its scope is written through the provider of the project it stands in, and one binding is written once, so declare it in one of them   (under `composition conflicts`, at each site)
+google_storage_bucket_iam_member `bucket=acme-logs`, member group:a@example.com: the grant map is declared twice in this file under different projects: under project "app" at line 12 and under project "web" here — a grant map that names its scope is written through the provider of the project it stands in, and one binding is written once; declare it in one of them
 lists and blocks nested more than 256 deep — a missing `]` or `}`, or a generated file that never closes one?
 write: main.satz:22: google_folder.ops: `parent` is text, got the number 123456789012 — a folder's parent is an id ("folders/…", "organizations/…") or a reference (google_folder.<label>.name)
 write: main.satz:18: google_folder.finance: `"import-id"` is text, got the number 123456789012 — an import id is written in quotes
+write: main.satz:30: google_project.app: `project_id` is text, got the number 4711 — a project id is written in quotes ("acme-app-001")
+write: main.satz:30: google_project.app: `org` and `org_id` both state the organization the project is under — write one of them
+write: main.satz:30: google_project.app: `project_service` is a list of services (`project_service = ["compute.googleapis.com"]`) — got the text "compute.googleapis.com"
+write: main.satz:30: google_project.app: an entry of `project_service` is a service in quotes ("compute.googleapis.com") or an object `{ service = "compute.googleapis.com" … }` — got the number 3
+write: main.satz:30: google_project.app: an entry of `project_service` is a service in quotes ("compute.googleapis.com") or an object `{ service = "compute.googleapis.com" … }` — this object names no `service`
+write: main.satz:30: google_project.app: `lifecycle` is a block, written `lifecycle { … }` — got the number 3
+write: main.satz:30: google_project.app: `lifecycle.ignore_changes`: an entry is an attribute name or a reference in quotes ("labels", "google_folder.x.name") — got the number 5
+write: main.satz:30: google_project.app: `lifecycle.ignore_changes` is a list of attribute names or references in quotes, or one word ("all") — got the number 7
+write: main.satz:41: google_cloud_identity_group.auditors: `member`: an entry is a member in quotes ("user:a@example.com") or an object `{ id = "user:a@example.com" "import-id" = "…" }` — got the number 5
+write: main.satz:41: google_cloud_identity_group.auditors: `owner` is a list of members, or one member in quotes — got a block
+write: main.satz:41: google_cloud_identity_group.auditors: `email` is text, got the number 5 — a group's address is written in quotes ("team@example.com")
+write: main.satz:52: google_storage_bucket.logs: `lifecycle_rule` is a block, and a list on it holds one object `{ … }` per block — got the text "x" in the list
+write: main.satz:52: google_storage_bucket.logs: `lifecycle_rule`: `condition` is a block, written `condition { … }` — got the text "x"
+write: main.satz:60: google_org_policy_policy.p: `spec.rules`: a rule is an object `{ … }` — got the text "x"
+write: main.satz:66: google_folder_iam_member.group:a@example.com: the member map stands inside no folder, so the grant has nothing to be on — write it inside the `google_folder` it grants on, or name the folder in the map (`folder = …`)
+write: param `customer_organization_id` is text, got the number 123456789012 — write the value in quotes: it is written to the HCL code as text
+write: main.satz:70: google_billing_account_iam_member.group:a@example.com: param `billing_account_infra` is text, got the number 5 — a billing account id is written in quotes ("012345-6789AB-CDEF01")
+terraform: `backend` is a block, written `backend { … }` — got the number 5
+provider `google` is a block, written `google { … }`, or a list of them, one per alias — got the number 5
 `deployment_mode = "boot"`: the mode is "local" (the state in a file) or "cloud" (the state in the gcs bucket), and no backend is written for anything else
 `deployment_mode = "cloud"` without a value for `svc_iac_account`: cloud mode runs every live call and `tofu` as `{svc_iac_account}@{infra_project_name}.iam.gserviceaccount.com`, so the estate binds both — bind it in `params {}`, or keep `deployment_mode = "local"`
 transpile: estate.yaml is written in the pre-Satz YAML dialect, which satz does not read. satz v0.71.0 is the last release that converts it
