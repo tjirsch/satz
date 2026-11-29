@@ -1500,7 +1500,7 @@ live organization matches it:
 | trigger | when | runs | fails when |
 |---|---|---|---|
 | `satz-check` | every push to `main` | `satz transpile --check <estate>` | the estate no longer transpiles |
-| `satz-compliance` | nightly, Cloud Scheduler | `satz report-compliance <estate> --format markdown --out <file> --fail-on <statuses>` | a witness is DRIFTED or NOT ENFORCED |
+| `satz-compliance` | nightly, Cloud Scheduler | `satz report-compliance <estate> --format json --out - --fail-on <statuses>` | a witness is DRIFTED or NOT ENFORCED |
 
 Both are one pack:
 

@@ -357,7 +357,7 @@ fn resolve_requests(declared: &[(String, satz::RequestDecl)], env: &Env, locals_
     let mut out: Vec<ResolvedRequest> = Vec::new();
     for (file, r) in declared {
         if let Some(first) = out.iter().find(|x| x.param == r.param) {
-            return perr(file, r.line, format!("entries {}: declared twice — here and {}:{}; one list has one list", r.param, first.file, first.line));
+            return perr(file, r.line, format!("entries {}: declared twice — here and {}:{}; a list has one `entries` statement", r.param, first.file, first.line));
         }
         let none = Vec::new();
         let entries = match env.get(&r.param) {
@@ -4635,7 +4635,7 @@ impl Walk<'_> {
         }
         for (i, r) in frame.requests.iter().enumerate() {
             if let Some(first) = frame.requests[..i].iter().find(|x| x.param == r.param) {
-                return perr(&r.file, r.line, format!("entries {}: declared twice — here and {}:{}; one list has one list", r.param, first.file, first.line));
+                return perr(&r.file, r.line, format!("entries {}: declared twice — here and {}:{}; a list has one `entries` statement", r.param, first.file, first.line));
             }
         }
         self.named_requests.extend(frame.requests);

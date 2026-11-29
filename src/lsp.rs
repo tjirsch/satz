@@ -921,11 +921,11 @@ fn local_line(text: &str, name: &str) -> Option<usize> {
 
 const TOP_LEVEL: &[(&str, &str)] = &[
     ("estate", "the header of an estate: `estate NAME`"),
-    ("pack", "the header of a pack: `pack NAME version \"x.y\"`"),
+    ("pack", "the header of a pack: `pack NAME [version \"x.y\"] [multiple]` — `multiple` lets an estate use it under several names"),
     ("params", "the values this file binds; a pack's are defaults, an estate's are the answers"),
     ("locals", "values this file reads by their bare names and no other file sees: `locals { NAME = VALUE }` — never bound, never a variable, never asked"),
     ("inputs", "a template's contract: params a reader binds — the using estate, or `satz transpile --input` — and the HCL reads as `var.<name>`"),
-    ("use", "include a pack: `use \"path\" [as TYPE] [when PARAM]`"),
+    ("use", "use a pack: `use \"path\" [as TYPE | named NAME] [when PARAM]` — `named` uses a `multiple` pack under a name with params of its own"),
     ("claim", "what a control this file satisfies: `claim FRAMEWORK VERSION CONTROL implements|contributes|deviates { … }`"),
     ("question", "what a customer decides, so a param can be filled: `question [oneof] PARAM { … }`"),
     ("action", "a deployment step with no provider resource: `action \"name\" { reason run args }`"),

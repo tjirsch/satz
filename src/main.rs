@@ -192,7 +192,7 @@ pub(crate) enum Commands {
         ///
         /// Not the tool config — that is --config
         input: String,
-        /// Name of the output file (inside hcl_dir if relative)
+        /// The directory the HCL code is written into (inside hcl_dir if relative)
         #[arg(long)]
         output: Option<String>,
         /// Schema directory containing provider JSON files
@@ -278,7 +278,7 @@ pub(crate) enum Commands {
         /// Infrastructure Bucket Name
         #[arg(long)]
         infra_bucket_name: Option<String>,
-        /// Initial IaC Admin User (default: first.admin@<domain>)
+        /// The first admin's address (default: the signed-in person; `none` when nobody is signed in)
         #[arg(long)]
         iac_user: Option<String>,
         /// Write a WORKLOAD estate instead, from the interface folders an organization's
@@ -4372,7 +4372,7 @@ pub(crate) fn write_interface(
             let d = interfaces_dir.display();
             return Err(format!(
                 "{d} holds {}: only `{OUTGOING}/` and `{INCOMING}/` belong there. satz writes what the estate publishes into {d}/{OUTGOING}/, whole on every transpile, \
-                 and never touches {d}/{INCOMING}/, the copies of what the estate was given. Remove an interface folder an older satz wrote here — it is written \
+                 and a transpile never touches {d}/{INCOMING}/, the copies of what the estate was given, which `satz copy-interfaces` writes. Remove an interface folder an older satz wrote here — it is written \
                  again under {OUTGOING}/ — and move a copy of another estate's interface into {INCOMING}/",
                 strays.iter().map(|n| format!("`{}`", n)).collect::<Vec<_>>().join(", "),
             )

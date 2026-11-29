@@ -2,7 +2,7 @@
         "-c",
         "GOOGLE_CLOUD_QUOTA_PROJECT=acme-infra-001"
         "curl -fsSL https://github.com/tjirsch/satz/releases/latest/download/satz-installer.sh | sh && $HOME/.local/bin/satz --config . transpile C0example.satz --check"
-        "curl -fsSL https://github.com/tjirsch/satz/releases/latest/download/satz-installer.sh | sh && curl -fsSL https://get.opentofu.org/install-opentofu.sh | sh -s -- --install-method standalone --skip-verify && export PATH=$HOME/.local/bin:$PATH && satz --config . update-schema && satz --config . report-compliance cis-gcp-4.0 C0example.satz --format json --fail-on drifted,not-enforced"
+        "curl -fsSL https://github.com/tjirsch/satz/releases/latest/download/satz-installer.sh | sh && curl -fsSL https://get.opentofu.org/install-opentofu.sh | sh -s -- --install-method standalone --skip-verify && export PATH=$HOME/.local/bin:$PATH && satz --config . update-schema && satz --config . report-compliance cis-gcp-4.0 C0example.satz --format json --out - --fail-on drifted,not-enforced"
       ]
       ]
       ]
