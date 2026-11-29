@@ -94,7 +94,63 @@ pub(crate) struct Manifest {
     pub private: BTreeSet<String>,
 }
 
+/// Why a transpile writes no HCL code for an estate that puts resources under an id it
+/// does not bind ([`Manifest::under_nothing`]); `None` when it puts none there.
+pub(crate) fn under_nothing_refusal(manifest: &Manifest) -> Option<String> {
+    let (organization, directory) = manifest.under_nothing();
+    let named = |addresses: &[String]| {
+        let shown: Vec<&str> = addresses.iter().take(5).map(String::as_str).collect();
+        match addresses.len() - shown.len() {
+            0 => shown.join(", "),
+            more => format!("{} and {} more", shown.join(", "), more),
+        }
+    };
+    let mut why = Vec::new();
+    if !organization.is_empty() {
+        why.push(format!(
+            "`customer_organization_id` has no value, and {} resource(s) would be written under an organization with no id ({})",
+            organization.len(),
+            named(&organization)
+        ));
+    }
+    if !directory.is_empty() {
+        why.push(format!(
+            "`customer_id` has no value, and {} group(s) would be written under a directory with no id ({})",
+            directory.len(),
+            named(&directory)
+        ));
+    }
+    if why.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "no HCL code is written: {}. Bind the value in `params {{ }}` — `satz init` derives it from the sign-in, and `satz interview` asks for it; \
+         for a tenant that has no organization yet, `satz bootstrap <estate> --greenfield` creates the first project without one and writes the id into the estate. \
+         `satz transpile --check` judges the estate without writing",
+        why.join("; ")
+    ))
+}
+
 impl Manifest {
+    /// The resources written under an id the estate does not bind, by which id: a
+    /// `parent` of `organizations/` or an empty `org_id`/`organization` when
+    /// `customer_organization_id` has no value, a `parent` of `customers/` when
+    /// `customer_id` has none. A transpile that judges an estate writes them as they
+    /// are — an estate with questions still open is judged, and its interview runs on
+    /// it — and a transpile that writes the HCL code refuses ([`under_nothing_refusal`]).
+    pub(crate) fn under_nothing(&self) -> (Vec<String>, Vec<String>) {
+        let (mut organization, mut directory) = (Vec::new(), Vec::new());
+        for (address, r) in &self.resources {
+            let is = |key: &str, value: &str| r.attrs.get(key).is_some_and(|v| v == value);
+            if is("parent", "organizations/") || is("org_id", "") || is("organization", "") {
+                organization.push(address.clone());
+            }
+            if is("parent", "customers/") {
+                directory.push(address.clone());
+            }
+        }
+        (organization, directory)
+    }
     /// The project id a resource belongs to: its literal `project`, else the
     /// `project_id` of the `google_project` its `project` reference names. `None`
     /// when it has neither — an organization-, folder- or billing-scoped resource —

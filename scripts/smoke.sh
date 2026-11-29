@@ -1368,6 +1368,15 @@ if "$satz" --config . transpile "$PWD/tmp/iv/open.satz" --apply --output "$PWD/t
 fi
 grep -q 'apply refused: 18 question(s) unanswered' tmp/iv/apply.txt || fail "the refusal must count the open questions:\n$(cat tmp/iv/apply.txt)"
 grep -q 'customer_id (needs a value)' tmp/iv/apply.txt || fail "the refusal must say which need a typed value"
+# the same estate, written without --apply: it binds no organization id, so no HCL code
+# reaches the disk for a plan to read, and the check still judges it
+if "$satz" --config . transpile "$PWD/tmp/iv/open.satz" --output "$PWD/tmp/iv/open-hcl" > tmp/iv/write.txt 2>&1; then
+  fail "an estate with no organization id was written under an organization with no id"
+fi
+grep -q 'no HCL code is written: `customer_organization_id` has no value' tmp/iv/write.txt || fail "the refusal must name the param:\n$(cat tmp/iv/write.txt)"
+grep -q -- '--greenfield' tmp/iv/write.txt || fail "the refusal must name the greenfield way"
+[ ! -e tmp/iv/open-hcl/main.tf ] || fail "main.tf was written although the transpile refused"
+"$satz" --config . transpile "$PWD/tmp/iv/open.satz" --check > /dev/null 2>&1 || fail "--check must still judge an estate whose identity is open"
 if GOOGLE_APPLICATION_CREDENTIALS=/nonexistent "$satz" --config . bootstrap "$PWD/tmp/iv/open.satz" > tmp/iv/boot.txt 2>&1; then
   fail "bootstrap on an unanswered estate was not refused"
 fi

@@ -3146,6 +3146,34 @@ mod value_refusal_tests {
         assert!(!e.contains("organizations/\""));
     }
 
+    /// An estate that binds no organization id and no customer id is judged — its
+    /// interview runs on it — and what it would put under an id with no value is named, so
+    /// the transpile that writes the HCL code refuses; a resource that names its own
+    /// parent is no part of that, and an estate that binds both ids has nothing to name.
+    #[test]
+    fn what_stands_under_an_id_the_estate_does_not_bind_is_named_for_the_write_to_refuse() {
+        let manifest_of = |src: &str| {
+            let reg = crate::corpus::registry();
+            let resolver = crate::EstateResolver { registry: &reg };
+            let fe = satz_core::pipeline::compile_estate("main.satz", src, &resolver, &|p| Err(format!("no load: {}", p))).expect("compiles");
+            let mut ctx = EmitCtx::from_front_end(&fe);
+            ctx.registry = Some(&reg);
+            emit(&satz_core::pipeline::fold_fragments(&resolver, &fe.fragments), &ctx).expect("an open estate is judged").manifest
+        };
+        let body = "google_folder {\n  ops {\n    display_name = \"Ops\"\n  }\n  kept {\n    display_name = \"Kept\"\n    parent       = \"folders/123456789012\"\n  }\n}\n\ngoogle_cloud_identity_group {\n  team {\n    display_name = \"Team\"\n  }\n}\n";
+        let open = manifest_of(&format!("estate t\n\nparams {{\n  customer_organization_id = none\n  customer_id = none\n}}\n\n{body}"));
+        let (organization, directory) = open.under_nothing();
+        assert_eq!(organization, ["google_folder.ops"]);
+        assert_eq!(directory, ["google_cloud_identity_group.team"]);
+        let refusal = crate::manifest::under_nothing_refusal(&open).expect("the write refuses");
+        for part in ["no HCL code is written", "`customer_organization_id` has no value", "google_folder.ops", "`customer_id` has no value", "google_cloud_identity_group.team", "--greenfield", "transpile --check"] {
+            assert!(refusal.contains(part), "{part}: {refusal}");
+        }
+        assert!(!refusal.contains("google_folder.kept"), "{refusal}");
+        let bound = manifest_of(&format!("estate t\n\nparams {{\n  customer_organization_id = \"123456789012\"\n  customer_id = \"C0example\"\n}}\n\n{body}"));
+        assert_eq!(crate::manifest::under_nothing_refusal(&bound), None);
+    }
+
     /// A project grant outside a project is written to the provider's own project and
     /// reported; a folder grant outside a folder has nothing to be on.
     #[test]

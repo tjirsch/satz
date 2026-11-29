@@ -3539,6 +3539,7 @@ write: main.satz:52: google_storage_bucket.logs: `lifecycle_rule`: `condition` i
 write: main.satz:60: google_org_policy_policy.p: `spec.rules`: a rule is an object `{ … }` — got the text "x"
 write: main.satz:66: google_folder_iam_member.group:a@example.com: the member map stands inside no folder, so the grant has nothing to be on — write it inside the `google_folder` it grants on, or name the folder in the map (`folder = …`)
 write: param `customer_organization_id` is text, got the number 123456789012 — write the value in quotes: it is written to the HCL code as text
+no HCL code is written: `customer_organization_id` has no value, and 1 resource(s) would be written under an organization with no id (google_folder.ops); `customer_id` has no value, and 1 group(s) would be written under a directory with no id (google_cloud_identity_group.team). Bind the value in `params { }` — `satz init` derives it from the sign-in, and `satz interview` asks for it; for a tenant that has no organization yet, `satz bootstrap <estate> --greenfield` creates the first project without one and writes the id into the estate. `satz transpile --check` judges the estate without writing
 write: main.satz:70: google_billing_account_iam_member.group:a@example.com: param `billing_account_infra` is text, got the number 5 — a billing account id is written in quotes ("012345-6789AB-CDEF01")
 terraform: `backend` is a block, written `backend { … }` — got the number 5
 provider `google` is a block, written `google { … }`, or a list of them, one per alias — got the number 5
