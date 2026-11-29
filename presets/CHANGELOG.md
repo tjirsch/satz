@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.126.0
 
 **An estate that binds no organization id writes no HCL code that stands under the
 organization.** A folder with no `parent`, a project in no folder that states no `org_id`,
