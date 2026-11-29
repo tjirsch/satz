@@ -31,7 +31,7 @@ dist = true
 [dependencies]
 satz-core = { path = "crates/satz-core" }
 satz-hcl = { path = "crates/satz-hcl" }
-hcl-rs = "0.19.8"
+hcl-rs = "0.20.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_yaml = "0.9.34"
 serde_json = "1.0"
@@ -39,23 +39,23 @@ serde_path_to_error = "0.1"
 clap = { version = "4.6", features = ["derive", "wrap_help"] }
 terminal_size = "0.4"
 clap_complete = "4.6"
-toml = "1.1"
+toml = "1.2"
 # `satz silence add|remove` edits the estate's own config.toml: a format-preserving
 # document, so the operator's comments and layout survive satz adding one table.
-toml_edit = "0.22"
-tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "time", "io-std", "io-util"] }
+toml_edit = "0.25"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "io-std", "io-util"] }
 # The MCP surface (`satz mcp`). The official SDK rather than a hand-rolled
 # JSON-RPC shim: the spec negotiates per request via `_meta`, adds a mandatory
 # `server/discover`, and keeps a compatibility path for the initialize-based
 # revisions — three moving parts, in a spec that has revised five times.
-rmcp = { version = "3.2", default-features = false, features = ["server", "macros", "transport-io", "schemars"] }
-google-cloud-auth = "1.15"
-reqwest = { version = "0.13.4", features = ["json"] }
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "transport-io", "schemars"] }
+google-cloud-auth = "1.19"
+reqwest = { version = "0.13.5", features = ["json"] }
 sha2 = "0.11"
 hex = "0.4"
-google-cloud-asset-v1 = "1.12.0"
-google-cloud-gax = "1.13.0"
-rust_xlsxwriter = "0.99"
+google-cloud-asset-v1 = "1.15.0"
+google-cloud-gax = "1.15.0"
+rust_xlsxwriter = "0.104"
 # The language server (`satz lsp`): rust-analyzer's transport — a synchronous
 # loop over stdio, no second runtime — the protocol types, and file URLs.
 lsp-server = "0.10"
@@ -63,7 +63,7 @@ lsp-types = "0.97"
 url = "2"
 typst = "0.15.1"
 typst-pdf = "0.15.1"
-pulldown-cmark = "0.13.4"
+pulldown-cmark = "0.13.6"
 typst-layout = "0.15.1"
 futures-util = "0.3.34"
 # the privacy shapes `review-preset` judges a pack by (`src/privacy_shapes.rs`): the
@@ -72,7 +72,7 @@ regex = "1.13"
 
 [dev-dependencies]
 # the workbook test opens the xlsx package; the same zip rust_xlsxwriter writes with
-zip = "8.6"
+zip = "9.9"
 
 # The profile that 'dist' will build with
 [profile.dist]

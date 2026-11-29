@@ -7,6 +7,6 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-hcl-rs = "0.19.8"
+hcl-rs = "0.20.0"
 satz-core = { path = "../satz-core" }
 serde_yaml = "0.9"
