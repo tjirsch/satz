@@ -88,20 +88,18 @@ fn header_u64(headers: &HeaderMap, name: &str) -> Option<u64> {
     headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 /// Whole minutes until the quota is usable again: `x-ratelimit-reset` is an
-/// absolute unix time, `retry-after` (sent for secondary limits) is a delta.
-fn reset_minutes(headers: &HeaderMap, now: u64) -> Option<u64> {
+/// absolute unix time, `retry-after` (sent for secondary limits) is a delta. `None`
+/// where GitHub sent neither; an error where the reset is an absolute time and this
+/// machine's clock cannot be read, since no wait can be counted from it.
+fn reset_minutes(headers: &HeaderMap, now: &Result<u64, String>) -> Result<Option<u64>, String> {
     if let Some(reset) = header_u64(headers, "x-ratelimit-reset") {
-        return Some(reset.saturating_sub(now).div_ceil(60));
+        return match now {
+            Ok(now) => Ok(Some(reset.saturating_sub(*now).div_ceil(60))),
+            Err(e) => Err(e.clone()),
+        };
     }
-    header_u64(headers, "retry-after").map(|secs| secs.div_ceil(60))
+    Ok(header_u64(headers, "retry-after").map(|secs| secs.div_ceil(60)))
 }
 
 /// Render a non-success API response.
@@ -112,17 +110,18 @@ fn reset_minutes(headers: &HeaderMap, now: u64) -> Option<u64> {
 /// sequence, and so the user got the deserializer's complaint instead of the
 /// limit that actually stopped the command. Check the status first, and name it.
 pub(crate) fn api_error(what: &str, status: StatusCode, headers: &HeaderMap, hint: &str) -> String {
-    api_error_at(what, status, headers, hint, now_secs(), token().is_some())
+    api_error_at(what, status, headers, hint, crate::self_update::unix_now(), token().is_some())
 }
 
 // `now` and `authed` are arguments so the rendering is testable without a clock
-// or a process-wide env var — two tests setting GITHUB_TOKEN would race.
+// or a process-wide env var — two tests setting GITHUB_TOKEN would race. `now` is the
+// clock's answer or its refusal: a clock that cannot be read is said in the message.
 fn api_error_at(
     what: &str,
     status: StatusCode,
     headers: &HeaderMap,
     hint: &str,
-    now: u64,
+    now: Result<u64, String>,
     authed: bool,
 ) -> String {
     // A 403 is not always the quota — it is also how GitHub answers a private
@@ -133,14 +132,19 @@ fn api_error_at(
     if !exhausted {
         return format!("{what}: GitHub returned {status}");
     }
-    let limit = header_u64(headers, "x-ratelimit-limit").unwrap_or(60);
-    let wait = match reset_minutes(headers, now) {
-        Some(0) | None => "shortly".to_string(),
-        Some(1) => "in ~1 minute".to_string(),
-        Some(m) => format!("in ~{m} minutes"),
+    // the limit GitHub states, never one satz assumes: it differs by sign-in and by plan
+    let limit = match header_u64(headers, "x-ratelimit-limit") {
+        Some(limit) => format!("{limit} requests/hour"),
+        None => "GitHub did not state the limit".to_string(),
+    };
+    let wait = match reset_minutes(headers, &now) {
+        Ok(Some(0)) | Ok(None) => "shortly".to_string(),
+        Ok(Some(1)) => "in ~1 minute".to_string(),
+        Ok(Some(m)) => format!("in ~{m} minutes"),
+        Err(e) => format!("once the limit resets ({e}, so the wait cannot be counted)"),
     };
     let mut msg = format!(
-        "GitHub API rate limit reached ({limit} requests/hour, {}). Retry {wait}",
+        "GitHub API rate limit reached ({limit}, {}). Retry {wait}",
         if authed {
             "authenticated"
         } else {
@@ -328,16 +332,23 @@ fn machine_token() -> Option<&'static Token> {
         .as_ref()
 }
 
-/// Download the `presets/` folder of `repo` into `dest`, the files under it at their
-/// paths below it. Shared by `get-presets`, `check-presets` and `merge-presets`. Two API
-/// requests — the commit and the listing; the files come from raw.githubusercontent.com,
-/// which is not part of that quota, or through the API for a repository read with the
-/// machine's sign-in.
-pub(crate) async fn download_presets(repo: &Repo, dest: &Path) -> Result<u32, String> {
+/// The commit the preset library of `repo` is at now. One API request, made for every
+/// call of `get-presets`, `check-presets` and `merge-presets` that reads the library from
+/// GitHub: the commit is what says whether a download this process already holds is
+/// still the library.
+pub(crate) async fn presets_commit(repo: &Repo) -> Result<String, String> {
     let http = client("satz-get-presets").map_err(|e| e.to_string())?;
-    fsx::create_dir_all(dest).map_err(|e| e.to_string())?;
-    let commit = repo.commit(&http, PRISTINE_HINT).await?;
-    let blobs = repo.files(&http, &commit, "presets", PRISTINE_HINT).await?;
+    repo.commit(&http, PRISTINE_HINT).await
+}
+
+/// Download the `presets/` folder of `repo` at `commit` into `dest`, an existing folder,
+/// the files under it at their paths below it. Shared by `get-presets`, `check-presets`
+/// and `merge-presets`. One API request — the listing; the files come from
+/// raw.githubusercontent.com, which is not part of that quota, or through the API for a
+/// repository read with the machine's sign-in.
+pub(crate) async fn download_presets(repo: &Repo, commit: &str, dest: &Path) -> Result<u32, String> {
+    let http = client("satz-get-presets").map_err(|e| e.to_string())?;
+    let blobs = repo.files(&http, commit, "presets", PRISTINE_HINT).await?;
     // A hundred-odd files one request at a time, with nothing printed until the last
     // one landed, looked exactly like a hang. Say what is happening, once, and fetch
     // several at a time.
@@ -353,7 +364,7 @@ pub(crate) async fn download_presets(repo: &Repo, dest: &Path) -> Result<u32, St
         let progress = progress.clone();
         let dest = dest.to_path_buf();
         let repo = repo.clone();
-        let commit = commit.clone();
+        let commit = commit.to_string();
         async move {
             let content = repo.file(&http, &commit, &path).await?.ok_or_else(|| format!("Failed to download {path}: GitHub listed it and holds no such file"))?;
             let rel = path.strip_prefix("presets/").unwrap_or(&path);
@@ -431,7 +442,7 @@ mod tests {
             StatusCode::from_u16(status).unwrap(),
             &headers(pairs),
             PRISTINE_HINT,
-            1_000_000,
+            Ok(1_000_000),
             authed,
         )
     }
@@ -495,6 +506,31 @@ mod tests {
         assert_eq!(msg, "Failed to list upstream presets: GitHub returned 403 Forbidden");
         let msg = render(404, &[], false);
         assert_eq!(msg, "Failed to list upstream presets: GitHub returned 404 Not Found");
+    }
+
+    /// A response that names no limit is reported as that: the number in the message is
+    /// GitHub's or there is none.
+    #[test]
+    fn a_limit_github_did_not_state_is_said_not_assumed() {
+        let msg = render(403, &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1000060")], false);
+        assert!(msg.starts_with("GitHub API rate limit reached (GitHub did not state the limit, unauthenticated). Retry in ~1 minute"), "{msg}");
+        assert!(!msg.contains("requests/hour"), "{msg}");
+    }
+
+    /// The reset is an absolute time, so a clock that cannot be read leaves no wait to
+    /// count: the message says so with the clock's own error, and a `retry-after`, which
+    /// is a delta, needs no clock.
+    #[test]
+    fn a_clock_that_cannot_be_read_is_said_where_the_wait_would_be() {
+        let clock = || Err::<u64, String>("this machine's clock is set before 1970 (example)".to_string());
+        let status = StatusCode::from_u16(403).unwrap();
+        let msg = api_error_at("x", status, &headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-limit", "60"), ("x-ratelimit-reset", "1000060")]), "", clock(), true);
+        assert_eq!(
+            msg,
+            "GitHub API rate limit reached (60 requests/hour, authenticated). Retry once the limit resets (this machine's clock is set before 1970 (example), so the wait cannot be counted)."
+        );
+        let msg = api_error_at("x", status, &headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-limit", "60"), ("retry-after", "90")]), "", clock(), true);
+        assert!(msg.contains("Retry in ~2 minutes"), "{msg}");
     }
 
     #[test]

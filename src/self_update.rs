@@ -67,18 +67,23 @@ fn check_is_due(settings: &GlobalSettings, now: u64) -> bool {
     }
 }
 
-fn unix_now() -> Result<u64, Box<dyn std::error::Error>> {
-    Ok(std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| format!("this machine's clock is set before 1970 ({e}): the update check cannot tell when it last ran"))?
-        .as_secs())
+/// Seconds since the Unix epoch, or the reason this machine's clock gives none. The
+/// caller adds what it could not do without it.
+pub(crate) fn unix_now() -> Result<u64, String> {
+    seconds_since_epoch(std::time::SystemTime::now())
+}
+
+fn seconds_since_epoch(at: std::time::SystemTime) -> Result<u64, String> {
+    at.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|e| format!("this machine's clock is set before 1970 ({e})"))
 }
 
 pub(crate) async fn maybe_check_for_updates(settings: &mut GlobalSettings) -> Result<(), Box<dyn std::error::Error>> {
     if settings.self_update_frequency == UpdateFrequency::Never {
         return Ok(());
     }
-    let now = unix_now()?;
+    let now = unix_now().map_err(|e| format!("{e}: the update check cannot tell when it last ran"))?;
     if !check_is_due(settings, now) {
         return Ok(());
     }
@@ -420,11 +425,97 @@ mod checksum_tests {
 }
 
 #[cfg(test)]
+mod build_time_tests {
+    use std::path::{Path, PathBuf};
+
+    fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, into);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                into.push(path);
+            }
+        }
+    }
+
+    /// The path an `include_str!`/`include_bytes!` names, from the repository's top:
+    /// a literal beside the source file, or `CARGO_MANIFEST_DIR` and a literal.
+    fn embedded(source: &Path, root: &Path, argument: &str) -> Option<PathBuf> {
+        let literal = argument.rsplit('"').nth(1)?;
+        let from = if argument.contains("CARGO_MANIFEST_DIR") { root.join(literal.trim_start_matches('/')) } else { source.parent()?.join(literal) };
+        let mut flat = PathBuf::new();
+        for part in from.strip_prefix(root).ok()?.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    flat.pop();
+                }
+                other => flat.push(other),
+            }
+        }
+        Some(flat)
+    }
+
+    /// The banner's build time is set when `build.rs` runs, and cargo runs it again only
+    /// for a path the script names. So the script names every path the binary is built
+    /// from: the source folders, the manifests, and each file a source embeds.
+    #[test]
+    fn the_build_time_follows_everything_the_binary_is_built_from() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = std::fs::read_to_string(root.join("build.rs")).unwrap();
+        let list = script.split("const BUILT_FROM: &[&str] = &[").nth(1).and_then(|rest| rest.split("];").next()).expect("build.rs lists BUILT_FROM");
+        let named: Vec<PathBuf> = list.split('"').skip(1).step_by(2).map(PathBuf::from).collect();
+        assert!(script.contains("cargo:rerun-if-changed={path}"), "build.rs does not hand BUILT_FROM to cargo");
+        for path in &named {
+            assert!(root.join(path).exists(), "build.rs names {}, which does not exist: cargo then runs the script on every build", path.display());
+        }
+        let covered = |path: &Path| named.iter().any(|n| path.starts_with(n));
+        for needed in ["build.rs", "Cargo.toml", "Cargo.lock", "src/main.rs"] {
+            assert!(covered(Path::new(needed)), "build.rs does not name {needed}");
+        }
+        // every crate of this workspace the binary links, by the path its manifest gives
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let crates: Vec<&str> = manifest.lines().filter_map(|l| l.split("path = \"").nth(1)).filter_map(|rest| rest.split('"').next()).collect();
+        assert!(crates.contains(&"crates/satz-core"), "the manifest's path dependencies were not read: {crates:?}");
+        let mut sources = Vec::new();
+        rust_files(&root.join("src"), &mut sources);
+        for krate in &crates {
+            assert!(covered(Path::new(krate)), "build.rs does not name {krate}, a crate the binary links");
+            rust_files(&root.join(krate).join("src"), &mut sources);
+        }
+        let mut seen = 0;
+        for source in &sources {
+            let text = std::fs::read_to_string(source).unwrap();
+            for marker in ["include_str!(", "include_bytes!("] {
+                for call in text.split(marker).skip(1) {
+                    let Some(argument) = call.split_once(')').map(|(a, _)| a) else { continue };
+                    // a closing parenthesis inside `concat!(env!(…), "…")` cuts the literal off
+                    let argument = if argument.contains("env!(") { call.split("))").next().unwrap_or(argument) } else { argument };
+                    let Some(path) = embedded(source, root, argument) else { continue };
+                    seen += 1;
+                    assert!(covered(&path), "{} embeds {}, which build.rs does not name in BUILT_FROM: a change to it rebuilds the binary and leaves its build time as it was", source.display(), path.display());
+                }
+            }
+        }
+        assert!(seen > 20, "only {seen} embedded files were found: the scan no longer reads the sources");
+    }
+}
+
+#[cfg(test)]
 mod frequency_tests {
     use super::*;
 
     fn settings(frequency: UpdateFrequency, last: Option<u64>) -> GlobalSettings {
         GlobalSettings { self_update_frequency: frequency, last_update_check: last, ..GlobalSettings::default() }
+    }
+
+    /// A clock before 1970 is an error that says so, never the time zero.
+    #[test]
+    fn a_clock_before_the_epoch_is_an_error() {
+        let epoch = std::time::UNIX_EPOCH;
+        assert_eq!(seconds_since_epoch(epoch + std::time::Duration::from_secs(90)), Ok(90));
+        let e = seconds_since_epoch(epoch - std::time::Duration::from_secs(5)).unwrap_err();
+        assert!(e.starts_with("this machine's clock is set before 1970 ("), "{e}");
     }
 
     #[test]
