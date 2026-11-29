@@ -1,6 +1,6 @@
 # 0020 — a discovered estate binds the library's vocabulary, and says how
 
-- **Status:** accepted
+- **Status:** accepted; what `init --from-live` did is what `init` does by default, and `svc_iac_users_group` is `estate_account_user_group` (ADR-0096)
 - **Date:** 2026-09-14
 - **Shipped in:** v0.56.12
 

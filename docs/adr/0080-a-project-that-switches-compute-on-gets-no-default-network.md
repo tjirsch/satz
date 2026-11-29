@@ -71,7 +71,7 @@ For the order of Compute and the policy:
   the policy is not yet live anywhere.
 - **G · Switch Compute on and delete the `default` network satz caused.** Needs
   `compute.networks.delete` and `compute.firewalls.delete` on that project, roles the
-  identity holds only when the estate emits networks there ([ADR 0009](0009-the-iac-service-account-holds-named-roles-never-owner.md)),
+  identity holds only when the estate emits networks there ([ADR 0009](0009-iac-service-account-named-roles.md)),
   and a second implementation of what the provider already does on create.
 
 For the compliance plane:

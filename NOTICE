@@ -19,11 +19,11 @@ Third-party material in this distribution
 
 The Rust crates satz is compiled from
 
-    Their licence texts — one copy per crate, as the crate ships it — are in
+    Their license texts — one copy per crate, as the crate ships it — are in
     THIRD-PARTY-LICENSES.md, which travels beside this file in every release
     archive. That file is generated from Cargo.lock by cargo about
     (`scripts/update-third-party-licenses.sh`) and names every crate under the
-    licence it is taken under. The entries below are the material that is not a
+    license it is taken under. The entries below are the material that is not a
     crate.
 
 Typst, and the fonts it typesets with
@@ -47,7 +47,7 @@ Typst, and the fonts it typesets with
     Fonts Copyright (c) 2003 Bitstream, Inc.; the DejaVu changes are in the
     public domain. https://dejavu-fonts.github.io
 
-    Both licences ask a redistributor to carry their text with the files, so the
+    Both licenses ask a redistributor to carry their text with the files, so the
     texts are beside them — assets/fonts/LICENSE-Libertinus-OFL.txt and
     assets/fonts/LICENSE-DejaVu.txt — and travel in every release archive.
 
@@ -74,7 +74,7 @@ presets/catalogs/*.yaml
 
     Control identifiers and numbering from the CIS Google Cloud Platform
     Foundation Benchmark and from ISO/IEC 27001:2022. The benchmark and
-    standard texts are licence-restricted and are not reproduced: every
+    standard texts are license-restricted and are not reproduced: every
     description in these files is this project's own wording.
 
     CIS and CIS Benchmarks are registered trademarks of the Center for

@@ -1,6 +1,6 @@
 # 0013 — a claim asserts what its witness does, not that it exists
 
-- **Status:** accepted
+- **Status:** accepted; a conditional rule is read since ADR-0015 — the unconditional rules of a policy decide its effect
 - **Date:** 2026-09-13
 - **Shipped in:** v0.54.0
 

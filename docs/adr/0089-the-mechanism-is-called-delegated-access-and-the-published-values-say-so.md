@@ -1,6 +1,6 @@
 # 0089 — the mechanism is called delegated access, and the published values say so
 
-- **Status:** accepted
+- **Status:** accepted; the refusal of an interface that exports a `delivered_…` name and the `update-prerequisites` fields `delegation` and `not_delegated_apis` are gone with the prerequisites check of a workload estate's roles ([ADR 0101](0101-a-delegation-is-two-packs-and-a-workload-estate-has-no-rights-check.md))
 - **Date:** 2026-11-12
 
 ## Context

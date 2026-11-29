@@ -13,7 +13,7 @@ differences.
 | **GCP Hardening Toolkit** (Google, 2025-12) | Gemini CLI LLM agent over CAI/SCC exports + blueprint library | none (HIPAA/SOC2/PCI bundles) | yes (remediation blueprints, no import into managed estate) | no | none |
 | **compliance.tf** | Paid CIS-enforced TF module library | CIS, module-level | no | n/a | none |
 | **OSCAL ecosystem** (iac2oscal, GRC tools) | Mapping examples & documentation tooling | OSCAL, docs-side | n/a | n/a | GRC reporting, not provisioning |
-| **satz** | CIS-mapped organization foundation transpiled from Satz estates | claims → CIS 4.0/5.0 catalogs | yes — import into an ongoing managed estate | yes — presets + merge-presets/fork/ledger | `require` goal view + `report-compliance` live witnesses |
+| **satz** | CIS-mapped organization foundation transpiled from Satz estates | claims → CIS 4.0 and 5.0 catalogs; ISO/IEC 27001:2022 controls read from the CIS evidence its catalog names | yes — import into an ongoing managed estate | yes — presets + merge-presets/fork/ledger | `require` goal view + `report-compliance` live witnesses |
 
 ## Differences
 

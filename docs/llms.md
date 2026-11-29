@@ -157,7 +157,7 @@ google_storage_bucket_iam_member {
 The scope namespaces the grant, so a second map for a second bucket is a second grant
 even with the same member and role.
 
-**3. Labelled resource.** One member, one role, its scope an ordinary attribute:
+**3. Labeled resource.** One member, one role, its scope an ordinary attribute:
 
 ```satz
 google_storage_bucket_iam_member {
@@ -326,7 +326,7 @@ A question must be declared in the same file as the param it answers.
 on — the CIS org-policy packs name `satz adopt <estate> --execute --import`:
 
 ```satz
-pack CIS_GCP_Foundation_4_0 version "2.17"
+pack CIS_GCP_Foundation_4_0 version "2.20"
 
 params { cis_baseline_adopted = false }
 
@@ -505,7 +505,8 @@ recoverable: say what you would need and why, rather than retrying the same call
 **Read a message as fields, not as text.** `satz_transpile_check` — and `satz transpile
 <estate> --check --format json` from a shell — return every message as an object:
 `severity` (`error` · `warning` · `info`), `kind`, `subject`, `file`, `line`, `message`
-(the sentence) and, where one command answers it, `fix` (that command, as it is typed).
+(the sentence), where one command answers it `fix` (that command, as it is typed), and
+where the message belongs to a group `group` (the group's title).
 Run `fix`; never cut a command out of `message`. A refused transpile returns the same
 object with its errors in `findings`, a parse error included (`kind: "front-end"`).
 

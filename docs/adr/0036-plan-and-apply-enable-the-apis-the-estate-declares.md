@@ -1,6 +1,6 @@
 # 0036 — `plan` and `apply` enable the APIs the estate declares
 
-- **Status:** accepted
+- **Status:** accepted; refined by ADR-0072 — the APIs are judged and switched on on each project a provider bills to, not on the default provider's alone
 - **Date:** 2026-09-20
 - **Shipped in:** v0.68.0
 

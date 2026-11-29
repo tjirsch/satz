@@ -8,11 +8,11 @@ There are three ways to start an estate, and they end at the same file:
 
 | | who answers | how |
 |---|---|---|
-| `satz init --customer-id … --customer-shortname … --billing-account-infra …` | whoever runs it, all at once | every answer is a flag; the estate binds every param and is complete on arrival |
+| `satz init --customer-id … --customer-shortname … --billing-account-infra …` | whoever runs it, all at once | every answer is a flag or is derived from the sign-in; `--interview` asks for what neither gives, the customer's full name and the workload folder's name |
 | `satz interview <estate> [--create]` | a person at a terminal | one question at a time, the default in brackets, Enter accepts it |
 | `satz_interview` over MCP | a customer, through an agent | the agent asks in its own words, the human decides, the agent writes the param or passes it as an `answer` |
 
-`init` takes ten of the bootstrap values as flags and writes the rest from its
+`init` takes nine of the bootstrap values as flags and writes the rest from its
 defaults. The other two ask for every bootstrap value, and also ask every question a pack
 adds, which `init` has no flag for.
 
@@ -119,7 +119,7 @@ order is a path:
    organization as `workload_folder` is refused, not rewritten, because the delegated
    resources sit under it. The pack writes
    nothing. An estate `init` wrote with its flags has every one of them answered but
-   `workload_folder_name`;
+   `customer_longname` and `workload_folder_name`;
    `init --interview` switches the pack on and asks the rest, and an estate written
    without `--interview` carries the line commented out — `satz interview` offers to
    switch it on, because the pack also declares the core exports every interface
@@ -132,11 +132,12 @@ order is a path:
    and grants nothing) as a `question oneof`, and one boolean per optional
    pack, each with what the pack is for and what turning it off later destroys. Four
    more are on by default — the audit-log archive, the central CIS alerts, the billing
-   permissions, the essential contact. The rest are off: budget, SCC enablement and
-   the packs that carry its findings, the security-audit account, Defender, Sentinel
-   and its two log paths (which follow the Sentinel answer), the verification runner,
-   the exemption tag, the billing export, the shared network, the project CIS alerts and
-   the interface change notice. The map declares the choices and offers each pack with an
+   permissions, the essential contact. The rest are off: budget, delegated access
+   (`use_delegation`) and the role for delegated budgets (`use_delegated_budgets`), SCC
+   enablement and the packs that carry its findings, the security-audit account,
+   Defender, Sentinel and its two log paths (which follow the Sentinel answer), the
+   verification runner, the exemption tag, the billing export, the shared network, the
+   project CIS alerts and the interface change notice. The map declares the choices and offers each pack with an
    `offers` entry; the estate carries one `use … when` line per choice.
 3. **Every pack a choice switched on**, with its own questions: the CIS baseline's
    allowed resource locations and policy members and one switch per opt-in extension
@@ -190,17 +191,22 @@ lines and says so; `satz get-presets` then `satz merge-presets` write them.
 ## At the terminal: `satz interview`
 
 ```bash
-satz interview satz/new-customer.satz --create
+satz interview new-customer.satz --create
 ```
+
+The estate is named by its file inside `yaml_dir`; `satz/new-customer.satz` is refused
+with `--create`, as a path that would create `satz/satz/new-customer.satz`. The run needs
+`config.toml`, the library (`satz get-presets`) and the provider schema (`satz
+update-schema`) in the directory.
 
 `--create` writes the estate first when it does not exist: an empty `params {}`, the same
 bootstrap resources `init` writes — the folder, the project, the state bucket, the estate
 account user group and the estate account — and every pack's `use` line **commented out**, under the phase that has to
 be finished before that pack can go in. Every line stands at the top level but the essential
-contact's, whose block is the infrastructure folder; Sentinel, its two log paths and the findings mail read their
-params, so their lines follow the folder: a param is known from the line that declares it on,
-and a line above the folder that reads one stops the transpile with `unknown param` once it is
-uncommented.
+contact's, which stands inside the map of its resource type. A pack that reads a param another
+pack declares — the central alerts, Sentinel, its two log paths and the findings mail — has its
+line after that pack's: a param is known from the line that declares it on, and a line above it
+that reads one stops the transpile with `unknown param` once it is uncommented.
 
 That is why a fresh estate asks eighteen questions and not fifty-seven: the bootstrap is the
 scaffold alone. Bootstrap it, apply it, `satz migrate --mode cloud` so the state and the
@@ -226,10 +232,10 @@ either way. While the library is not in `presets/` the line stays and the run na
 Then the interview:
 
 ```
-18 open question(s): 9 have a default, 9 need a value.
-Accept all defaults now and answer only those 9? [Y/n] — n goes through every question
+18 open question(s): 8 have a default, 10 need a value.
+Accept all defaults now and answer only those 10? [Y/n] — n goes through every question
 > y
-  accepted 7 default(s).
+  accepted 8 default(s).
 
 ── estate_core ──
 The questions every estate has to answer before the bootstrap, with the params they answer.
@@ -297,7 +303,7 @@ The report's `core` says what the call did about a commented-out
 The loop an agent runs:
 
 1. `satz_interview {create: true}` on a new name → every open question of the path —
-   the bootstrap ones, the baseline's and the packs the defaults switch on — eighteen, nine of
+   the bootstrap ones — eighteen, ten of
    them `blocking` until their inputs land, each with `pack_description`, `prompt`, `why`, `reversal`, `blast`,
    and `default` where one is usable.
 2. Ask the human, in whatever order and words fit the conversation. Offer the

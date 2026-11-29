@@ -1,8 +1,6 @@
 # 0032 — one pack logic reads the estate against the shipped graph
 
-- **Status:** accepted; `after_scaffold` is gone (ADR-0046) and two excluding packs on one gate are always the `ExcludedPacks` error (ADR-0054); "until the gating migration runs" is superseded by
-  [ADR 0041](0041-satz-carries-no-code-that-rewrites-an-estate-for-a-breaking-change.md):
-  no command gates a line, the finding and `remove-pack`'s refusal state the line to write
+- **Status:** accepted; `after_scaffold` is gone (ADR-0046) and two excluding packs on one gate are always the `ExcludedPacks` error (ADR-0054); "until the gating migration runs" is superseded by [ADR 0041](0041-satz-carries-no-code-that-rewrites-an-estate-for-a-breaking-change.md): no command gates a line, the finding and `remove-preset`'s refusal state the line to write; `src/packs.rs` is `src/preset_lines.rs`, and `add-pack` and `remove-pack` are `add-preset` and `remove-preset` (ADR-0082)
 - **Date:** 2026-09-19
 - **Shipped in:** the release that follows
 

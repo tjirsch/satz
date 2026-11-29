@@ -72,7 +72,7 @@ def find_estate(repo):
 
 
 def interface_of_use(path):
-    """`vendor/<project>/<interface>/satz/interface.satz` → `<interface>`; "" bei anderer Form."""
+    """`interfaces/incoming/<folder>/<interface>/satz/interface.satz` → `<interface>`; "" bei anderer Form."""
     parts = path.split("/")
     return parts[-3] if len(parts) >= 3 and parts[-2] == "satz" else ""
 
@@ -175,15 +175,22 @@ def interfaces_view(report):
                 exports=i.get("exports", 0),
             )
         )
+    if "list_params" not in report:
+        sys.exit(
+            "satz interfaces --format json nennt kein Feld `list_params` — das Skript liest die "
+            "Listen mit `entries`-Anweisung daraus; die satz-Version passt nicht zu diesem Skill"
+        )
+    # Die Liste eines benannten `use` nimmt keinen Beitrag (`named`): sie ist kein Request-Punkt.
     requests = [
         dict(
             param=f"contributes_{q['param']}",
             key=q["key"],
-            fields=q.get("fields", []),
-            entries=q.get("entries", 0),
+            fields=q["fields"],
+            entries=q["entries"],
             description=q.get("description") or "",
         )
-        for q in report.get("requests", [])
+        for q in report["list_params"]
+        if not q.get("named")
     ]
     wf = next(
         (

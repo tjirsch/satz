@@ -1,6 +1,6 @@
 # 0077 — A pack's tier is its default, its id is its file name, and the library page holds no history
 
-- **Status:** accepted
+- **Status:** accepted; amended by [ADR 0106](0106-none-declares-a-param-without-a-value.md) — a param the operator must supply is declared `none`, and that is what needs a `question`
 - **Date:** 2026-10-01
 
 ## Context

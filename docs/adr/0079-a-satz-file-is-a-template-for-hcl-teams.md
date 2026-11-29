@@ -1,6 +1,6 @@
 # 0079 — A Satz file is a template for HCL teams: the organisation's values are a local, inputs become variables, everything else stays a literal
 
-- **Status:** accepted
+- **Status:** accepted; a value is also read by the name of its interface folder ([ADR 0094](0094-a-value-is-read-by-the-name-of-its-interface-folder.md))
 - **Date:** 2026-10-15
 - **Shipped in:** `interface.tf` and the rendering pass in the release that follows; `inputs` in the minor after it
 

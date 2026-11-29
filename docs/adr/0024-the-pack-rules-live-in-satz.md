@@ -1,6 +1,6 @@
 # 0024 — the rules a pack must clear live in satz, as a command
 
-- **Status:** accepted; "the privacy shapes are not in it yet" is superseded by ADR-0050, which runs them inside `review-pack`
+- **Status:** accepted; "the privacy shapes are not in it yet" is superseded by ADR-0050, which runs them inside `review-pack`; that command is `review-preset` since ADR-0082, and `review-pack` judges a workload pack
 - **Date:** 2026-09-15
 - **Shipped in:** v0.58.1
 

@@ -212,8 +212,9 @@ file, and CI transpiles it.
 
 `examples/` holds estates that show one use of satz each. `examples/acme/` is one
 organization — the estate `satz init` writes, with `workload_folder_name` answered
-`Workloads` and `presets/estate-core.satz` in use — and each subfolder of it is one example: a project
-that reads the organization through `interfaces/outgoing/common/` copied to its `interfaces/incoming/`.
+`Workloads` and `presets/estate-core.satz` in use — and each subfolder of it is one example: a workload
+estate that reads the organization through the interface folders `delegation-shop` and `shop`,
+copied from the organization's `interfaces/outgoing/` to its own `interfaces/incoming/`.
 `examples/README.md` gives the commands and names the values to replace.
 
 `examples/acme/simple-project/satz/simple-project.satz` is one Google project as a
@@ -225,21 +226,24 @@ inputs {
   application = "shop"
   // the stage: dev, test or prod
   stage       = "dev"
-  // the four-digit cost center the project
- is billed to
+  // the four-digit cost center the project is billed to
   cost_centre = "4711"
 }
 
-use "interfaces/incoming/common/core/satz/interface.satz"
+use "interfaces/incoming/delegation-shop/delegation-shop/satz/interface.satz"
+use "interfaces/incoming/shop/shop/satz/interface.satz"
 
 google_project {
   project {
     name            = "{application}-{stage}"
     project_id      = "${{interface.customer_shortname}}-{application}-{stage}"
-    folder_id       = "${{interface.workload_folder}}"
+    folder_id       = "${{interface.shop.delegated_folder}}"
     billing_account = billing_account
     labels          = { cost_centre = cost_centre }
+    // The grants below are calls to this API, billed to the project itself.
     project_service = ["cloudresourcemanager.googleapis.com"]
+    // One grant per role, each a resource of its own: a group's name reads the inputs, and
+    // a member that reads an input is a value, never a key.
     google_project_iam_member {
       owner {
         role   = "roles/owner"
@@ -250,8 +254,8 @@ google_project {
 }
 ```
 
-With the example values it is the Google project `acme-shop-dev` under the organization's
-workload folder, labeled `cost_centre = "4711"`, with `roles/owner` (and, in the file,
+With the example values it is the Google project `acme-shop-dev` under the folder the
+organization delegated to the workload `shop` (`interface.shop.delegated_folder`), labeled `cost_centre = "4711"`, with `roles/owner` (and, in the file,
 `roles/editor` and `roles/viewer`) granted to groups named after the project at
 `example.com`; the groups exist in the directory before the apply and are not declared.
 Transpiled as it stands it is the HCL team's form — `variables.tf` declares the inputs,

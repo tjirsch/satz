@@ -1,6 +1,6 @@
 # 0011 — `plan` and `apply` replace a policy switching to reset
 
-- **Status:** accepted
+- **Status:** accepted; the replace is one of three things the wrapper adds — it also switches on the APIs the estate declares (ADR-0036) and removes the domain default grants (ADR-0081)
 - **Date:** 2026-09-11
 - **Shipped in:** v0.48.0
 

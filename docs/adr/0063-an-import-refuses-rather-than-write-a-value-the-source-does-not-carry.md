@@ -1,6 +1,6 @@
 # 0063 — an import refuses rather than write a value the source does not carry
 
-- **Status:** accepted
+- **Status:** accepted; decision 3 is widened by the amendment of ADR-0062 — `--organization` is read on the state and the hcl shape
 - **Date:** 2026-09-23
 - **Shipped in:** the release that follows
 

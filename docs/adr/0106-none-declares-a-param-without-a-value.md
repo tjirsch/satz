@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-11-25
 - **Amends:** [ADR 0104](0104-two-packs-declaring-one-param-must-agree.md) (which declarations agree)
-- **Amended by:** [ADR 0108](0108-a-none-param-takes-its-shape-from-where-it-is-read.md) (the `shape` of a `none` param is read from where it is read)
+- **Amended by:** [ADR 0108](0108-a-none-param-takes-its-shape-from-where-it-is-read.md) (the `shape` of a `none` param is read from where it is read), [ADR 0109](0109-a-named-use-is-a-pack-used-under-a-name-with-params-of-its-own.md) (a `none` param blocks per named use)
 
 ## Context
 

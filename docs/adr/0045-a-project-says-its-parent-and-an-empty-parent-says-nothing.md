@@ -1,6 +1,6 @@
 # 0045 — a project says its parent, and an empty parent says nothing
 
-- **Status:** accepted; a `use` in a folder's body is refused (ADR-0046) — a pack is used at the top level
+- **Status:** accepted; a `use` in a folder's body is refused (ADR-0046) — a pack is used at the top level; both params are asked in the interview (ADR-0046)
 - **Date:** 2026-09-21
 - **Shipped in:** the release that follows
 

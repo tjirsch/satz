@@ -1,6 +1,6 @@
 # 0071 — `each` expands a list param into labelled bodies at compile time
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-10-15 (`each` inside a grant map); extended by ADR-0075 (`each` at the top level around `interface`) and ADR-0084 (a label and a condition); its deferral of pack instances superseded by ADR-0109
 - **Date:** 2026-09-26
 - **Shipped in:** the release that follows
 

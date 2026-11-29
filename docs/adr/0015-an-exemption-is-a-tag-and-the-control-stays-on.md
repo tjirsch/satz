@@ -1,6 +1,6 @@
 # 0015 — an exemption is a tag binding, and the control stays on
 
-- **Status:** accepted
+- **Status:** accepted; whether an undeclared exemption fails a gate is decided — `report-compliance --fail-on undeclared-exemption`
 - **Date:** 2026-09-13
 - **Shipped in:** v0.54.0, amended in v0.55.0 and v0.56.0
 

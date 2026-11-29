@@ -1,8 +1,6 @@
 # 0091 — budgets are delegated by a role on the scope, and a pack's needs are what it reads
 
-- **Status:** accepted; a pack's needs as a delegated folder or project are superseded by
-  [ADR 0100](0100-a-pack-is-described-by-its-own-declarations.md), which reports what a pack
-  declares and reads and matches the reads against the estate's interface folders
+- **Status:** accepted; a pack's needs as a delegated folder or project are superseded by [ADR 0100](0100-a-pack-is-described-by-its-own-declarations.md), which reports what a pack declares and reads and matches the reads against the estate's interface folders; the prerequisite check that took a budget's need as met is gone with the prerequisites check of a workload estate's roles ([ADR 0101](0101-a-delegation-is-two-packs-and-a-workload-estate-has-no-rights-check.md)), and the packs are `presets/delegated-projects.satz` and `presets/delegated-folders.satz` ([ADR 0093](0093-delegation-is-a-base-and-its-targets-and-entries-are-added-by-one-writer.md))
 - **Date:** 2026-11-12
 
 ## Context

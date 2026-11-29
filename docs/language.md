@@ -33,7 +33,7 @@ claim with its reason. `hcl { … }` warns on every transpile until it is marked
 
 HCL is the language of the IaC layer: the assembly code that OpenTofu (the
 preferred tool) or Terraform executes against provider plugins from Google and
-others. Satz transpiles to it. It does not wrap it, rename it, or hide it.
+others. satz transpiles Satz to it. Satz does not wrap it, rename it, or hide it.
 
 **Satz has no provider documentation of its own.** The OpenTofu registry
 and the HashiCorp registry are the documentation. Resource type names are the
@@ -46,7 +46,7 @@ hierarchy) **not one attribute name differs**. What you know about
 ### 2.1 One resource, both ways
 
 The audit-log bucket from the shipped `organization-audit-logsink` pack, as
-written and as written:
+the pack writes it in Satz and as satz writes it to the HCL code:
 
 ```
 google_storage_bucket {
@@ -112,7 +112,7 @@ another (§6.5). If it is not on these lists, Satz did not change it.
 
 1. `resource "T" "L" {` → `T { L { } }`. Label quoted only when it is not an
    identifier; `-` → `_` in the written address.
-2. `provider = …` is written, never written.
+2. `provider = …` is written by satz; the estate does not write it.
 3. A bare identifier is a param and is written as its resolved **literal** —
    never `var.x` (params also become `variable`s in `variables.tf` with values in
    `terraform.tfvars`, for reference; resources do not point at them).
@@ -128,9 +128,9 @@ another (§6.5). If it is not on these lists, Satz did not change it.
 8. Hierarchy **is** the parent reference: a `google_folder` inside a folder writes
    `parent = google_folder.<outer>.name`; a `google_project` inside a folder
    writes `folder_id = …`; a top-level folder gets `parent = "organizations/<id>"`.
-9. Organization policy `name` is written as the bare constraint
-   (`compute.managed.requireOsLogin`) and written as the full
-   `organizations/<id>/policies/<constraint>` — the one attribute whose *value*
+9. Organization policy `name` is the bare constraint in Satz
+   (`compute.managed.requireOsLogin`) and the full
+   `organizations/<id>/policies/<constraint>` in the HCL code — the one attribute whose *value*
    is expanded.
 
 **Derived, never written** (each is a consequence of context, not a rewrite):
@@ -367,8 +367,8 @@ value = "${{google_project.x.project_id}}"   # a literal Terraform reference
 
 **A reference must name something the estate writes.** Every `${{…}}` is checked
 against what was actually written — including a project's expanded services and
-an exploded grant, which are written addresses that were never written as
-blocks. A reference naming nothing is a transpile error that says where it was
+an exploded grant, which are addresses satz writes to the HCL code that the estate
+never wrote as blocks. A reference naming nothing is a transpile error that says where it was
 written and lists the labels of that type that do exist:
 
 ```
@@ -407,7 +407,9 @@ header  := "estate" IDENT [ "version" STRING ]
 item    := "params" "{" { param } "}"
          | "inputs" "{" { param } "}"
          | "locals" "{" { param } "}"
-         | "use" STRING [ "as" IDENT | "named" IDENT ] [ "when" IDENT ]   # named: the estate file only
+         | "use" STRING { "as" IDENT | "named" IDENT | "when" IDENT }
+                                                         # each clause once, in any order; `as` or `named`,
+                                                         # never both; named: the estate file only
          | "claim" STRING STRING STRING COVERAGE "{" { claim-entry } "}"
          | "question" [ "oneof" ] IDENT "{" { question-entry } "}"
          | "suppress" IDENT STRING [ "role" STRING ]
@@ -416,20 +418,24 @@ item    := "params" "{" { param } "}"
          | "notice" IDENT "{" { notice-entry } "}"        # a pack only
          | "offers" STRING "{" { offers-entry } "}"      # the map only
          | export
-         | "interface" STRING [ "common" ] "{" { export | use-interface } "}"
+         | interface-block
          | "private" IDENT "." IDENT
-         | "entries" IDENT "{" "key" "=" STRING "fields" "=" "[" { STRING } "]"
-             [ "patterns" "=" "{" { IDENT "=" STRING } "}" ] [ "defaults" "=" "{" { IDENT "=" value } "}" ]
-             [ "description" "=" STRING ] "}"
+         | "entries" IDENT "{" { entries-key } "}"       # the keys in any order; `key` and `fields` required
+         | "each" IDENT "by" IDENT "{" { interface-block } "}"   # one interface per entry (§6.17)
          | block
+
+entries-key := "key" "=" STRING
+         | "fields" "=" "[" { STRING } "]"
+         | "patterns" "=" "{" { IDENT "=" STRING } "}"
+         | "defaults" "=" "{" { IDENT "=" value } "}"
+         | "description" "=" STRING
+interface-block := "interface" STRING [ "common" ] "{" { export | use-interface } "}"
 
 export  := "export" STRING "=" ( value | "all" IDENT [ "under" IDENT "." IDENT ] )
            [ "attach" "[" { STRING } "]" ] [ "description" STRING ]
 use-interface := "use" "interface" ( STRING | "[" { STRING } "]" ) [ "when" IDENT ]
 
-block   := KEY [ KEY ] "{" { entry } "}"
-entry   := KEY "=" value | block | "use" STRING [ "as" IDENT ] [ "when" IDENT ]
-         | "each" IDENT "by" IDENT "{" { entry } "}"
+block   := KEY [ NAME ] "{" { entry } "}"             # entry, KEY, NAME and value: §6.4
 ```
 
 An `item` stands at the top level of a file and nowhere else (an `export` also inside an
@@ -635,20 +641,25 @@ params {
 
 ```
 inputs {
+  // the application the project serves: lowercase letters, digits and `-`
+  application = "shop"
+  // the stage: dev, test or prod
+  stage       = "dev"
   // the four-digit cost center the project is billed to
   cost_centre = "4711"
-  stage       = "dev"
 }
 
 google_project {
-  shop {
-    project_id = "${{interface.customer_shortname}}-shop-{stage}"
-    labels     = { cost_centre = cost_centre }
+  project {
+    name            = "{application}-{stage}"
+    project_id      = "${{interface.customer_shortname}}-{application}-{stage}"
+    labels          = { cost_centre = cost_centre }
   }
 }
 ```
 
-(`tests/smoke/yaml/showcase.satz`; the template `examples/acme/simple-project/`.)
+(Lines of the template `examples/acme/simple-project/satz/simple-project.satz`;
+`tests/smoke/yaml/showcase.satz` declares the input `showcase_retention`.)
 
 An input is a param with one more meaning: it is the contract of a template, bound by
 whoever instantiates it. It is declared like a param, in the same namespace (a name in
@@ -764,7 +775,8 @@ block   := KEY [ NAME ] "{" { entry } "}"
 entry   := KEY "=" value                  attribute
          | KEY "{" { entry } "}"          nested mapping
          | KEY NAME "{" { entry } "}"     named map entry
-         | "use" STRING [ … ]             include inside this mapping
+         | "use" STRING { "as" IDENT | "when" IDENT }
+                                          include inside this mapping; each clause once, in any order
          | "each" IDENT "by" IDENT [ "as" STRING ] [ "when" [ "not" ] IDENT ] "{" { entry } "}"
                                           one labeled body per entry of a list param
          | KEY "=" value "when" [ "not" ] IDENT
@@ -787,18 +799,26 @@ inside a `google_project { … }` or `google_folder { … }` body as well, which
 are otherwise indistinguishable from a nested attribute block such as
 `labels { … }` — the schema is what tells the two apart.
 
+**A resource type followed by a label is one resource.** At the top level of a file
+`google_storage_bucket logs { … }` is the resource `google_storage_bucket { logs { … } }`
+writes, for `google_folder` and `google_project` as for every other type. Inside a
+`google_folder { … }` map an entry of two words, `<word> "<label>" { … }`, is the folder
+`<label>`: the first word is not read.
+
 **The keys inside a resource body are the schema's too**, level by level: an
 argument or block the provider does not have is a parse error naming the file,
 the line and the key. A block's own body is checked the same way
 (`spec { … }` of an organization policy, `condition { … }` under its rules); what an
 attribute carries is a value, so the keys of a `labels` map are the estate's
-own. Ten keys are satz's rather than the provider's and are written in any body
+own, and so are the keys of an object in a list: a repeated block is written as
+a list of objects (below), and a key inside one of its objects is not checked
+against the schema. Ten keys are satz's rather than the provider's and are written in any body
 they belong to:
 
 | key | what it is |
 | --- | --- |
 | `"import-id"` | the live id of the resource this block adopts — it becomes an `import` block (§6.7) |
-| `lifecycle` | Terraform's meta-argument, written as written |
+| `lifecycle` | Terraform's meta-argument, written to the HCL code as the estate writes it |
 | `provider` | Terraform's meta-argument, written as a reference (`google.google`) |
 | `private` | `true` keeps the resource out of the interface: `export … = all <type>` skips it and an export naming it is refused (§6.17); never written |
 | `project_service` | on `google_project`: the APIs to enable, one `google_project_service` each |
@@ -806,13 +826,18 @@ they belong to:
 | `member`, `manager`, `owner` | on `google_cloud_identity_group`: the memberships to create (§6.4) |
 | `email` | on `google_cloud_identity_group`: the group address, where the label is not it |
 
-The only bare block keywords are Satz's own: `estate`, `pack`, `params`,
+The only bare block keywords are Satz's own: `estate`, `pack`, `params`, `inputs`, `locals`,
 `terraform`, `providers`, `use`, `suppress`, `claim`, `question`, `action`, `notice`, `offers`,
 `hcl`, `export`, `interface`, `private`, `entries` — and `each`, an entry of a resource type
 map (§6.4). `private = true` inside a body is the table's attribute, not the statement.
 `terraform` and `providers` are blocks and `use` also stands inside a block (§6.9);
 the rest are statements, written at the top level of a file, and an error as the key of a
-block anywhere else.
+block anywhere else. Some of these words are keywords by where they stand: `hcl` before `{`
+or `trust`; `each` when the second word after it is `by` (`each { … }` and
+`each <name> { … }` are a label named `each`); `all` after `export … =` when a word follows
+it on the same line (`all` alone is a param of that name); `private` when a
+`<type>.<label>` follows on its line; and `multiple` and `under` on the line of the header
+or the export they belong to.
 
 **Simple** — one organization policy:
 
@@ -981,7 +1006,7 @@ google_pubsub_subscription {
 }
 ```
 
-A field an entry may leave out takes a default from the list's list,
+A field an entry may leave out takes a default from the list's `entries` statement,
 `defaults = { <field> = <value> }` (§6.17), so a body reads it from every entry.
 
 `each <list> by <field> as "<label>" { … }` labels each body with the string instead of
@@ -1057,7 +1082,7 @@ attribute or the block for the entries that carry the field with a value.
 ```
 google_pubsub_topic {
   each event_topics by name as "{each.name}_dead_letter" {
-    name    = "{customer_shortname}-{each.name}-dead-letter"
+    name    = "{customer_shortname}-{each.dead_letter}-dead-letter"
     project = infra_project_name
     message_storage_policy when each.subscription {
       allowed_persistence_regions = [default_region]
@@ -1066,7 +1091,8 @@ google_pubsub_topic {
 }
 ```
 
-(`tests/smoke/yaml/showcase.satz`.)
+(The `each` example: `tests/smoke/yaml/showcase.satz`, which also writes
+`labels = { optional = "on" } when want_optional`.)
 
 A whole pack is gated with `use … when` (§6.9), a whole `each` body with `each … when`;
 this is for the one attribute or block that differs inside a body that otherwise stays.
@@ -1218,7 +1244,7 @@ The scope **namespaces the grant**, so a second map for a second bucket is a
 second grant even when the member and role are identical; and it enters the
 written label, so the two never collide. One scope per map — repeat the map for
 the next one. Order inside the map does not matter: the scope is read before the
-members. A misspelt scope attribute is a transpile error naming the type's real
+members. A misspelled scope attribute is a transpile error naming the type's real
 one, and a scope on a type that already has one (`org_id` on an organization
 grant, `project` on a map inside a project) is refused.
 `google_billing_account_iam_member` is the exception: its `billing_account_id` is estate-wide, pinned once and defaulting to
@@ -1798,7 +1824,9 @@ suppress google_org_policy_policy "compute-managed-requireOsLogin"
 suppress google_organization_iam_member "group:sec@{customer_domain}" role "roles/browser"
 ```
 
-- Type is the **full** Terraform type name; the label may interpolate.
+- Type is the **full** Terraform type name; the label may interpolate. The label and the
+  role read the params and local values of the estate's own file: a param a used file
+  declares is `unknown param` there.
 - `role "<role>"` narrows the suppression to one edge of a grant instead of the
   whole member.
 - A grant inside a folder or project is addressed by its node: a bare member
@@ -1944,7 +1972,8 @@ hcl trust "reviewed 2026-08-24, provider gap for static IPs" {
 ```
 
 The body is captured verbatim, is **never interpolated**, and bypasses the fold,
-so the compliance plane cannot see into it. Every transpile says so:
+so the compliance plane cannot see into it. The reason after `trust` is read as written
+up to the next `"`: it takes no escape and stands on one line. Every transpile says so:
 
 ```
 warning  hcl-passthrough  satz/main.satz:14
@@ -2148,8 +2177,7 @@ What satz provides to a script:
 
 | | |
 |---|---|
-| **interpreter** | The extension decides. A `.py` file is spawned as `uv run --script <file> <args>`, so it runs everywhere satz does and declares its own dependencies in PEP 723 inline metadata, which uv resolves. Anything else is spawned as a program and runs under whatever its shebang says — `sh`, `bash`, or a native binary.
- |
+| **interpreter** | The extension decides. A `.py` file is spawned as `uv run --script <file> <args>`, so it runs everywhere satz does and declares its own dependencies in PEP 723 inline metadata, which uv resolves. Anything else is spawned as a program and runs under whatever its shebang says — `sh`, `bash`, or a native binary. |
 | **`uv`** | Required for a `.py` action, and looked for on PATH with every other check before the first action is spawned. Without it the run is refused naming the script; satz does not fall back to a `python` or `python3` on PATH, which is a different interpreter with different packages. |
 | **executable bit** | Required for a script satz spawns directly; satz does not set it, and the error names the `chmod +x`. A `.py` action needs none — uv reads the file — so a Python action a pack shipped runs as `get-presets` downloaded it. |
 | **working directory** | Always the directory holding `config.toml`, whatever directory the operator invoked satz from. Never assume the caller's cwd. |
@@ -2308,7 +2336,8 @@ question oneof notice {
   option notice_pubsub { label = "Pub/Sub — a message on a topic" }
 }
 ```
- `required` is checked at transpile and only when the choice applies —
+
+`required` is checked at transpile and only when the choice applies —
 a required choice whose `ask_when` param is false has no missing answer. `satz
 questions` never refuses a required choice with no branch set: it reports it as
 unanswered and blocking, which is what an interview needs in order to ask it.
@@ -2546,9 +2575,9 @@ interface "archive" {
 - **Common or one workload estate's.** An interface is **common** when the block says so —
   `interface "<name>" common { … }` — or when a pack declares it outside an `each` and outside a
   named use; `core` is common too. An interface of a named use is the use's own, the folder
-  `<use>-<name>` (§6.9), and `common` is refused there. The
-  common interfaces are the **library**: `interfaces/outgoing/common/` holds it alone, and every
-  workload estate's folder carries it whole. Every other interface is one workload
+  `<use>-<name>` (§6.9), and `common` is refused there. `interfaces/outgoing/common/`
+  holds the common interfaces alone, and every
+  workload estate's folder carries all of them. Every other interface is one workload
   estate's own, and only that workload estate's folder carries it. A common interface uses
   only common ones: one that uses a workload estate's interface is refused, naming both,
   because every workload estate's folder would carry that workload estate's values.
@@ -2658,8 +2687,8 @@ the delegated resources of workloads
   it whole on every transpile. `incoming/` is what the estate was given — the copies of
   other estates' `outgoing/<name>/` folders, which its `use` lines read — and satz
   never writes there. Anything else under `interfaces_dir` is refused by name.
-  `outgoing/` holds `common/`, the library alone, and one folder per workload estate,
-  `<name>/`, with its own interface and the whole library beside it:
+  `outgoing/` holds `common/`, the common interfaces alone, and one folder per workload estate,
+  `<name>/`, with its own interface and every common interface beside it:
 
   ```text
   interfaces/outgoing/
@@ -2748,12 +2777,12 @@ value: `value` is what a read of it stands for — a literal, or text over a
 lookup's address — with the attach points and the central resources it names. Each
 `lookup` is a `data` block a value reads, with the resource it reads back and the read
 permission it needs. Each `managed` is a resource the organization's estate declares that a
-project can name — one of a type `presets/interface-lookups.yaml` reads back, or one an
+workload estate can name — one of a type `presets/interface-lookups.yaml` reads back, or one an
 export names, never one marked `private` — with the identities satz writes on it
 (`project_id`, `name`, `account_id`, `dataset_id`, `email`, `id`) and the natural keys
 the interface reads it by, each as `sha256:` of the value, and its `refs` — the addresses it
 points at (`parent = "google_folder.infra"`) — in clear: the file travels into every
-project's folder, and the rules need equality, not the values of the organization's estate — a project
+workload estate's folder, and the rules need equality, not the values of the organization's estate — a workload estate
 that writes a value is told it collides, and one that does not learns the estate's resource
 addresses and nothing of their values. satz writes the file through its formatter; a file that holds
 anything else is refused at its line. It is no estate: `satz transpile` of it is refused,
@@ -2817,9 +2846,11 @@ copied to `interfaces/incoming/archive/`.)
     }
   }
 
-  google_project_service "mart_bigquery" {
-    project = "${{interface.data-mart.project_id}}"
-    service = "bigquery.googleapis.com"
+  google_project_service {
+    mart_bigquery {
+      project = "${{interface.data-mart.project_id}}"
+      service = "bigquery.googleapis.com"
+    }
   }
   ```
 
@@ -2962,7 +2993,7 @@ beside the list; like an export it reaches the estate from a used file after the
 when` guard. An `each` over the list (§6.4) makes each entry a resource, which the
 interface then publishes like any other.
 
-Every transpile holds every entry of the list to the list, the estate's own and
+Every transpile holds every entry of the list to its `entries` statement, the estate's own and
 every contributed one: an object, carrying the key, no field `fields` does not name, each
 field a pattern names a string or number its pattern matches whole, no key twice. A value
 the pattern does not match is refused naming the entry, the field, the value and the
@@ -2971,8 +3002,8 @@ pattern:
 ```
 entries delegations: entry `payments` has `estate_account_user_group` = "payments-owners", which the list's pattern `[^@: ]+@[^@: ]+` does not match
 ```
- `satz check-request <file> [<estate>]` holds a workload estate's file to it offline,
 
+`satz check-request <file> [<estate>]` holds a workload estate's file to it offline,
 before the file is vendored: the file holds a `pack` header and `params {
 contributes_<param> = [ … ] }` for lists alone, every entry shaped, no key the
 list already holds for another entry (the same entry again is the file already
@@ -3192,13 +3223,13 @@ key has no section.
 
 ```yaml
 validate-then-lock:
-  by:   "Jane Doe"
+  by:   "first.admin@example.com"
   date: "2026-08-20"
   note: "bucket lock applied after 30-day pipeline validation"
 ```
 
 An attested duty moves from `open: validate-then-lock` to
-`attested: validate-then-lock (Jane Doe, 2026-08-20)` and stops holding the
+`attested: validate-then-lock (first.admin@example.com, 2026-08-20)` and stops holding the
 control at partial.
 
 **Evidence history.** Every run appends `evidence/<framework>-<timestamp>.json`
@@ -3305,13 +3336,13 @@ against; it switches no pack on. It is read by `report-compliance` with no frame
 | name the command a pack needs once it is on | `notice x_adopted { text = "…" run = "satz adopt <estate> --execute --import" severity = error }` |
 | add a pack's entries to another file's list param | `params { contributes_allowed_policy_member_subjects = ["serviceAccount:…"] }` |
 | publish a value to the workload estates beside the estate | `export "infra_folder" = "${{google_folder.infra.name}}" description "…"` |
-| publish values to one project's interface alone | `interface "payments" { export "folder" = "${{google_folder.payments.name}}" }` |
+| publish values to one workload estate's interface alone | `interface "payments" { export "folder" = "${{google_folder.payments.name}}" }` |
 | publish every Google project under one folder | `export "team" = all google_project under google_folder.team_a` |
 | keep a pack's resource out of every export | `private google_storage_bucket.logs` |
 | one resource per entry of a list param | `google_pubsub_topic { each event_topics by name { name = "{each.name}" } }` |
 | one interface per entry of a list param | `each delegated_projects by name { interface "{each.name}" { export "project_id" = "${{google_project.{each.name}.project_id}}" } }` |
-| let a project add entries to a list | `entries event_topics { key = "name" fields = ["name", "retention"] }` |
-| put an interface into the library every project carries | `interface "network" common { export "vpc" = "${{google_compute_network.shared.self_link}}" }` |
+| let a workload estate add entries to a list | `entries event_topics { key = "name" fields = ["name", "retention"] }` |
+| put an interface among the common interfaces every workload estate's folder carries | `interface "network" common { export "vpc" = "${{google_compute_network.shared.self_link}}" }` |
 | read a value of an interface folder | `use "interfaces/incoming/payments/payments/satz/interface.satz"` and `project = "${{interface.payments.project_id}}"` |
 | comment | `#`, `//`, `/* … */` |
 
@@ -3355,13 +3386,12 @@ against; it switches no pack on. It is read by `report-compliance` with no frame
 | `silence list [<estate>.satz]` / `silence add <kind>[:<subject>] --reason "…" [--machine]` / `silence remove <kind>[:<subject>] [--machine]` | — | what an estate or this machine leaves out of its printed output, named by a message's `kind` and `subject`. `list` with an estate says what each row still silences, or that it is stale. A silenced message stays in `--format json` and in what MCP returns; an error is never silenced. `--silence <kind>[:<subject>]` and `SATZ_SILENCE` do it for one run |
 | `map-types [--only t,…]` | — | derive the API→Terraform field map per type into `presets/type-map.yaml` (from the Discovery Documents and the provider schema) |
 | `bootstrap <estate>.satz [--dry-run] [--greenfield] [--no-default-grants]` | Satz | first apply for a new organization: infrastructure project, state bucket, billing link |
-
 | `migrate <estate>.satz [--mode local\|cloud]` | Satz | rewrite `deployment_mode` in the estate's params and move the state |
 | `export-organizational-policies <estate>.satz [--output f]`; `diff-` / `report-organizational-policies <estate>.satz --format … --out f [--recursive]` | Evidence | the org-policy specialist tools: snapshot live policies as a pack, diff desired vs live by (parent, constraint), inventory report |
 
 All of them accept `--config <estate-dir-or-config.toml>` and run from anywhere. A command
 that produces a report takes `--format`, the rendering, and `--out`, the file it lands in:
-one invocation, one artefact, one named path, and nothing on the console but the line on
+one invocation, one file, one named path, and nothing on the console but the line on
 stderr saying where it went — `--out -` pipes. `update-prerequisites`, `prowler`, `add-preset`
 and `remove-preset` answer on the console instead: an exit code and a command line to paste are not documents.
 The estate file is a positional argument, relative to `yaml_dir`.
@@ -3407,7 +3437,7 @@ use ... as: given twice
 `lifecycle_rule` is given twice in this block (first at line 12) — a repeated key would silently last-win; write a list (`lifecycle_rule = [ … ]`) or remove one
 block `folder`: unknown resource type. Satz names Terraform types in full — write `google_folder`.
 `x` is an attribute at the top level of the file — attributes live inside a resource block
-pack header: `content` is not a header word — the header is `pack <name> [version "…"]`; delete `content`
+pack header: `content` is not a header word — the header is `pack <name> [version "…"] [multiple]`; delete `content`
 `hcl` is a Satz statement: it is written at the top level of a file, never inside a block — move it out
 use "presets/estate-core.satz" inside `google_essential_contacts_contact { … }`: that file holds no entry — only `export`, `params`, `question`, which reach the estate from any position. A file used inside `google_essential_contacts_contact { … }` holds labeled `google_essential_contacts_contact` bodies. Write this one at the top level of the estate: `use "presets/estate-core.satz"`
 use "x.satz": x.satz:3 is a `suppress`, which is read from the estate alone — in a used file it is never applied. Write it in the estate, or take the resource out of the used file
@@ -3435,6 +3465,24 @@ suppress … role on google_organization_iam_member "group:x@example.com": the a
 `deployment_mode = "boot"`: the mode is "local" (the state in a file) or "cloud" (the state in the gcs bucket), and no backend is written for anything else
 `deployment_mode = "cloud"` without a value for `svc_iac_account`: cloud mode runs every live call and `tofu` as `{svc_iac_account}@{infra_project_name}.iam.gserviceaccount.com`, so the estate binds both — bind it in `params {}`, or keep `deployment_mode = "local"`
 transpile: estate.yaml is written in the pre-Satz YAML dialect, which satz does not read. satz v0.71.0 is the last release that converts it
+question x: unexpected entry … — the keys are prompt, why, reversal, blast, recommend, ask_when and empty
+notice want_x: unexpected entry … — the keys are text, run and severity = error | warning | info
+notice want_x: `before` is no notice key — write `severity = error`
+offers "presets/x.satz": the path names a pack, a `.satz` file
+offers "presets/x.satz": a `by_hand` pack has no line satz writes, so it takes no phase and no block
+export "Vpc": the name is an output name — lowercase letters, digits and `_`, starting with a letter
+export "vpc": the value is a string, a number, a bool, a param or a list — an object is no output value here
+export "nets" = all networks: `all` takes a provider resource type, `all google_…`
+interface "network": holds `export` statements and `use interface` lines only, found …
+use interface "core": every interface carries the core exports already — the line brings in nothing
+`each topics by name { }` writes nothing — it holds the `interface` blocks written once per entry
+when: expected a param, or inside an `each` a field of the entry as `each.<field>`, found …
+private google_folder.x.y: the statement names one resource of the estate, `google_<type>.<label>`
+private google_folder.x: written twice (line 28 and line 29)
+entries topics: `key` names the field that names an entry
+entries topics: the key `name` is not among the fields [topic, region]
+`request` was renamed to `entries` — the statement that declares what one entry of a list param looks like is `entries <list param> { … }`, with the same body. Change the word on this line; `satz get-presets --force` refreshes the presets that still write it
+duty: write it as an attribute, `duty_<id> = "text"`
 ```
 
 The same address declared twice in one file with the SAME body is idempotent;
@@ -3469,9 +3517,9 @@ across files it is the fold's conflict above.
   a fork; `suppress` + redeclare cannot express it because the
   redeclaration lands at the same address and folds to a conflict.
 - **`each` expands one level.** The label comes from a string field; a `use` or a second
-  `each` inside the body is refused; and `each` stands in a resource type map, or at the top
-  level of a file around `interface` blocks — not in a body or a grant map, so a bare-list
-  pack cannot hold one. `when` reads one field of the entry; there is no condition on two.
+  `each` inside the body is refused; and `each` stands in a resource type map, in a grant
+  map (§6.5), or at the top level of a file around `interface` blocks — not in a resource's
+  body, so a bare-list pack cannot hold one. `when` reads one field of the entry; there is no condition on two.
 - **A condition reads one name.** `… when <param>` and `… when each.<field>` test one param
   or one field for carrying a value; there is no comparison, no `and` and no `or`, and no
   condition inside an object that is a value.
@@ -3481,6 +3529,9 @@ across files it is the fold's conflict above.
   `hcl`, `action`, `inputs`, `interface`, `export … = all <type>` or `offers`; its list params
   take no contribution.
 - **`private` and `suppress` are read from the estate's own files**, never from a used one.
+- **A key inside an object of a list is not checked against the schema.** A repeated block
+  is a list of objects (§6.4), so a misspelled argument in `lifecycle_rule = [ { … } ]`
+  transpiles as written.
 - **`satz apply` does not run actions.** `run-actions` is a separate verb, and
   `phase` only orders and selects — nothing enforces that a `before-apply`
   action ran before the apply. Coupling the two would change what `plan` means,

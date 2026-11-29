@@ -96,22 +96,28 @@ packs are switched on, and each list gets one entry:
 ```bash
 satz add-preset C0example.satz use_delegation
 satz add-preset C0example.satz use_delegated_folders
+satz interview C0example.satz --accept-defaults
 satz add-entry C0example.satz delegations name=shop estate_account_user_group=gcp-shop-admins@example.com
 satz add-entry C0example.satz delegated_folders name=shop delegation=shop display_name=Shop
 satz transpile C0example.satz --plan
 satz transpile C0example.satz --apply
 ```
 
-`add-preset` binds a pack's switch and activates its line. `add-entry` adds one entry to
+`add-preset` binds a pack's switch and activates its line. The delegation opens two
+questions, which of the two delegated resources the estate hands out; the second
+`add-preset` answers one and `interview --accept-defaults` answers the other with its
+default, no — the plan warns and the apply is refused while a question is open.
+`add-entry` adds one entry to
 a list a pack declares: it checks the entry against the declaration and keeps it only
-when the estate transpiles. In `C0example.satz` the four commands leave:
+when the estate transpiles. In `C0example.satz` the five commands leave:
 
 ```
 params {
-  use_delegation        = true
-  use_delegated_folders = true
-  delegations           = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
-  delegated_folders     = [{ name = "shop" delegation = "shop" display_name = "Shop" }]
+  use_delegation         = true
+  use_delegated_folders  = true
+  use_delegated_projects = false
+  delegations            = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
+  delegated_folders      = [{ name = "shop" delegation = "shop" display_name = "Shop" }]
 }
 ```
 
@@ -127,7 +133,7 @@ The apply creates, for the delegation `shop`:
 | `roles/billing.user` on the billing account | linking a new project |
 | `roles/browser` on the organization | the one organization-level right: the folder lookups of step 1 list a parent's folders |
 | group `gcp-shop-admins@example.com` | the estate account user group, created empty in the customer's directory; someone with directory rights adds the team's people to it |
-| impersonation for `gcp-shop-admins@example.com` | the group's members may become the account, and nothing else |
+| impersonation for `gcp-shop-admins@example.com` | the group's members may act as the account, and nothing else |
 
 A second folder for the same account is a second entry of `delegated_folders` that
 names `shop`, under any parent; a delegation that needs more APIs or a further billing
@@ -244,22 +250,35 @@ use "simple-project.satz"
 A using document's `params { }` binds a template's inputs as it binds any param. Then:
 
 ```bash
-mkdir -p interfaces/incoming
-cp -R <the organization>/interfaces/outgoing/delegation-shop <the organization>/interfaces/outgoing/shop interfaces/incoming/
+satz copy-interfaces shop_dev.satz --from <the organization>
 satz transpile shop_dev.satz
 ```
+
+`copy-interfaces` reads the estate's `use` lines, in the estate and in the template it
+uses, and copies the two folders they name from the organization's
+`interfaces/outgoing/` into `interfaces/incoming/`, after checking that the estate
+transpiles with them.
 
 `hcl/` holds:
 
 | file | what |
 |---|---|
-| `interface.tf` | the organization's values, in two locals: `interface_static` with the ones satz knows, which the providers read, and `interface`, which merges the looked-up ones in — `delegated_folder = data.google_active_folder.shop.name` — followed by the `data` blocks themselves, each with the permission it needs in a comment above it |
-| `main.tf` | the project: `project_id = "${local.interface.customer_shortname}-${var.application}-${var.stage}"`, `folder_id = local.interface.delegated_folder`, `"cost_centre" = var.cost_centre`, the three grants. No value of the organization stands in it |
-| `providers.tf` | the `google` provider on the delegation's infrastructure project, impersonating the delegation's estate account, its region from `local.interface_static.default_region`; the `gcs` backend on the delegation's state bucket; one alias per project the estate declares |
-| `variables.tf` | `variable "application"`, `"stage"`, `"cost_centre"`, each described by the comment above its input. The template's params follow them, as every estate's do, and no resource reads those |
-| `terraform.tfvars` | `application = "shop"`, `stage = "dev"`, `cost_centre = "4711"` — the bound values, with the params after them |
+| `interface.tf` | the organization's values, in two locals: `interface_static` with the ones satz knows, which the providers read, and `interface`, which merges the looked-up ones in under the folder's name — `shop__delegated_folder = data.google_active_folder.shop.name` — followed by the `data` blocks themselves, each with the permission it needs in a comment above it |
+| `main.tf` | the project: `project_id = "${local.interface.customer_shortname}-${var.application}-${var.stage}"`, `folder_id = local.interface.shop__delegated_folder`, `"cost_centre" = var.cost_centre`, the three grants. No value of the organization stands in it |
+| `providers.tf` | the `google` provider on the delegation's infrastructure project, its region from `local.interface_static.default_region`, and one alias per project the estate declares |
+| `variables.tf` | one variable per input and per param of the template, in alphabetical order: `"application"`, `"cost_centre"` and `"stage"` are the inputs, each described by the comment above its input; the others, five of them, are the template's params — the billing account, the deployment mode, the infrastructure project and bucket, and the estate account's name — and no resource reads those |
+| `terraform.tfvars` | the same names in the same order with their values: `application = "shop"`, `cost_centre = "4711"`, `stage = "dev"` are the bound inputs |
 
-Plan and apply as the delegation's estate account — a member of
+The backend and the impersonation follow the `params { }` of the file that is
+transpiled. `shop_dev.satz` binds the three inputs alone, so its `providers.tf` holds no
+backend and no `impersonate_service_account`: its plan keeps the state in a file in
+`hcl/` and runs as whoever is signed in. An estate that also binds `deployment_mode =
+"cloud"`, `svc_iac_account`, `infra_project_name` and `infra_bucket_name` in its own
+`params { }` — the values the template holds — gets the `gcs` backend on the
+delegation's state bucket and every provider impersonating the delegation's estate
+account, as the template transpiled by itself does in step 5.
+
+Plan and apply — with those four bound, as the delegation's estate account: a member of
 `gcp-shop-admins@example.com`, signed in with `gcloud`, is who the impersonation runs for:
 
 ```bash
@@ -296,10 +315,17 @@ organization's team, or the team on a machine that has it — and copies `hcl/` 
 
 
 ```bash
+satz --config examples/acme transpile C0example.satz
+satz --config examples/acme/simple-project copy-interfaces simple-project.satz --from examples/acme
 satz --config examples/acme/simple-project transpile simple-project.satz
 ```
 
-The five files are the ones of step 4, with the example values in `terraform.tfvars`.
+The first command writes the organization's `interfaces/outgoing/`, the second takes the
+template's two folders from it, the third writes the template's `hcl/`. The five files
+are the ones of step 4, with the example values in `terraform.tfvars`, and with the
+template's own `params { }` behind them `providers.tf` carries the `gcs` backend on the
+delegation's state bucket and `impersonate_service_account` on the backend and on every
+provider.
 The team keeps them beside its other OpenTofu files and works with `tofu`:
 
 ```bash
@@ -311,7 +337,7 @@ tofu plan -var stage=test -var cost_centre=0815
 
 | file | the team |
 |---|---|
-| `terraform.tfvars` | edits it, or passes `-var` — the three inputs are the variables `main.tf` reads, and the id, the name, the label and the groups follow; the lines below them are the template's params, read by nothing |
+| `terraform.tfvars` | edits it, or passes `-var` — the three inputs are the variables `main.tf` reads, and the id, the name, the label and the groups follow; the other lines are the template's params, read by nothing |
 | `interface.tf` | takes it again after every change of the organization — or writes the organization's values into it by hand, which is what pointing the same `main.tf` at another organization means |
 | `providers.tf` | leaves as it is: it runs as the delegation's account on the delegation's infrastructure project, with the state in the delegation's state bucket |
 | `main.tf`, `variables.tf` | leaves as they are; a second project of the same shape is a second directory with its own `terraform.tfvars` |
@@ -339,13 +365,15 @@ and its delegated project is an entry of
 
 ```bash
 satz add-preset C0example.satz use_delegated_projects
+satz interview C0example.satz --accept-defaults
 satz add-entry C0example.satz delegations name=payments estate_account_user_group=payments-owners@example.com
 satz add-entry C0example.satz delegated_projects name=payments delegation=payments
 satz transpile C0example.satz --plan
 satz transpile C0example.satz --apply
 ```
 
-In `C0example.satz`:
+`add-preset` opens one question, the folder the delegated projects stand in, and the
+interview answers it with its default, the workload folder. In `C0example.satz`:
 
 ```
 params {
@@ -364,7 +392,7 @@ account `svc-deploy-payments` and the state bucket `acme-deploy-payments-state`,
 Google project `acme-payments-001` under `Workloads`. The project holds no account and no
 bucket. The account holds the project's access control and its services on that project
 and nowhere else; the members of `payments-owners@example.com` read the infrastructure
-project and may become the account. `interfaces/outgoing/delegation-payments/` publishes
+project and may act as the account. `interfaces/outgoing/delegation-payments/` publishes
 `infrastructure_project_id`, `estate_account`, its id `estate_account_id`, `state_bucket`, and what was delegated beside the
 delegated project: `delegated_billing_roles` and `delegated_apis`. `interfaces/outgoing/payments/`
 publishes `project_id`, `project_number`, `delegated_project_roles` and
@@ -475,8 +503,8 @@ delegation keep their states apart in the delegation's bucket.
 |---|---|---|
 | the truth about the organization | the `interface.satz` files under `interfaces/incoming/` | `interface.tf` |
 | the values that change per instance | `params { }` of a thin estate, or `--input` | `terraform.tfvars`, or `-var` |
-| the estate account | the delegation's estate account, in `params` of the template | the delegation's estate account, in `providers.tf` |
-| the state | the delegation's state bucket, `gcs` backend | the same |
+| the estate account | the delegation's estate account, in `params` of the estate that is transpiled | the delegation's estate account, in `providers.tf` |
+| the state | the delegation's state bucket, `gcs` backend, for an estate whose own `params` bind the account and `deployment_mode = "cloud"` | the delegation's state bucket, `gcs` backend |
 | the organization's state | never read | never read |
 | held to the interface by | the transpile | `satz check-consumer` |
 | after the organization changes | take the interface folders again, transpile | take `interface.tf` again |

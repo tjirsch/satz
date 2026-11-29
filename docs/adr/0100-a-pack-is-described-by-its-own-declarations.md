@@ -1,6 +1,6 @@
 # 0100 — a pack is described by its own declarations
 
-- **Status:** accepted
+- **Status:** accepted; a param's `default` is `null` where the param is declared `none` ([ADR 0106](0106-none-declares-a-param-without-a-value.md))
 - **Date:** 2026-11-20
 
 ## Context
