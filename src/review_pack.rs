@@ -14,7 +14,7 @@
 //! specially: an editor already knows that shape.
 //!
 //! A pack is a fragment, so to learn what it writes satz folds it into an estate. It
-//! synthesises one — the documented example values for the estate's own params, the
+//! synthesizes one — the documented example values for the estate's own params, the
 //! pack's own declared defaults for its questions — which checks the pack the way a
 //! customer first meets it. `--against <estate>` judges it inside a real estate
 //! instead.

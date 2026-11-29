@@ -282,7 +282,7 @@ def blocks(root: pathlib.Path, only: set[str] | None = None) -> dict[str, str]:
     """Top-level HCL blocks, keyed by address.
 
     Braces inside strings, comments and heredocs are not structure. Counting
-    them would mis-split a file and report differences that are an artefact of
+    them would mis-split a file and report differences that are an artifact of
     this script rather than of the estate.
 
     `only` restricts the walk to a set of file names. V1 asks whether satz still

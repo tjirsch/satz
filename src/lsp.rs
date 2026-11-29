@@ -933,7 +933,7 @@ const TOP_LEVEL: &[(&str, &str)] = &[
     ("notice", "a pack only — what to run once the pack is on, open until the estate binds PARAM true: `notice PARAM { text run severity }`"),
     ("export", "a value published to the workload estates beside the estate, carried by every interface under interfaces/outgoing/: `export \"name\" = VALUE [attach [\"TYPE\", …]] [description \"…\"]`"),
     ("interface", "one named set of exports, written to interfaces/outgoing/<name>/ beside the core ones: `interface \"name\" [common] { export … use interface … }` — `common` puts it into the library every interface folder carries; `interface \"name\"` alone on its line heads an interface file satz generates, which a workload estate `use`s and reads as `\"${{interface.<export>}}\"`"),
-    ("each", "one interface per entry of a list param: `each LIST by FIELD { interface \"{each.FIELD}\" { … } }`; inside a resource type map, one labelled body per entry"),
+    ("each", "one interface per entry of a list param: `each LIST by FIELD { interface \"{each.FIELD}\" { … } }`; inside a resource type map, one labeled body per entry"),
     ("suppress", "decline what a pack provides: `suppress TYPE \"name\" [role \"…\"]`"),
     ("private", "keep one resource out of every export and every `all` map: `private TYPE.LABEL`"),
     ("entries", "a pack only — what one entry of a list param looks like, and so what a project may add to it, checked by `satz check-request`: `entries PARAM { key fields patterns defaults description }`"),

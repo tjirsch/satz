@@ -83,7 +83,7 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub phase: Option<String>,
     /// the resource type map the line is written inside, for a pack that is a bare list
-    /// of labelled bodies; every other line stands at the top level of the estate
+    /// of labeled bodies; every other line stands at the top level of the estate
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub block: Option<String>,
     /// the line is written by hand, never by satz; why

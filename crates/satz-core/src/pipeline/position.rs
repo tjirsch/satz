@@ -12,7 +12,7 @@
 //! | the top level of a file | statements, resource type maps, `use` |
 //! | the body of a folder or a project | the node's attributes, resource type maps |
 //! | `google_folder { … }`, `google_project { … }` | named nodes; in the folder map, `use` of a file of named nodes |
-//! | `google_x { … }` | labelled bodies (members, in a grant map); `use` of a file of those |
+//! | `google_x { … }` | labeled bodies (members, in a grant map); `use` of a file of those |
 //!
 //! A folder's or a project's body holds the estate's own resources, and a pack is used at
 //! the top level of the estate (ADR 0046): a `use` there is refused.
@@ -65,7 +65,7 @@ impl Position<'_> {
         match self {
             Position::File | Position::NodeBody { .. } => ("at the top level".to_string(), "resource type maps".to_string()),
             Position::NodeMap { node } => (format!("inside {}", self.written()), format!("named {}s", node.trim_start_matches("google_"))),
-            Position::ResourceMap { tf_type, .. } => (format!("inside {}", self.written()), format!("labelled `{}` bodies", tf_type)),
+            Position::ResourceMap { tf_type, .. } => (format!("inside {}", self.written()), format!("labeled `{}` bodies", tf_type)),
         }
     }
 }
@@ -250,17 +250,17 @@ pub(super) fn misfit(pos: Position, entry: &Entry, types: &dyn TypeResolver) -> 
             Position::File => Some(Misfit {
                 line: *line,
                 what: format!("`when {}{}` stands at {} — a condition stands on an attribute or a block inside a resource type map", if cond.not { "not " } else { "" }, cond.name, pos.written()),
-                fix: "Write it on the labelled resource inside its type map, `google_x { label when <param> { … } }`; a whole pack is gated with `use … when`".to_string(),
+                fix: "Write it on the labeled resource inside its type map, `google_x { label when <param> { … } }`; a whole pack is gated with `use … when`".to_string(),
             }),
             _ => None,
         },
-        // `each` writes labelled bodies, so it stands where labels do — and in a grant
+        // `each` writes labeled bodies, so it stands where labels do — and in a grant
         // map, where an entry's body is a grant map of its own
         Entry::Each { list, key, line, .. } => match pos {
             Position::ResourceMap { .. } | Position::NodeMap { .. } => None,
             Position::File | Position::NodeBody { .. } => Some(Misfit {
                 line: *line,
-                what: format!("`each {} by {} {{ … }}` stands at {} — it writes one labelled body per entry, so it stands where labels do", list, key, pos.written()),
+                what: format!("`each {} by {} {{ … }}` stands at {} — it writes one labeled body per entry, so it stands where labels do", list, key, pos.written()),
                 fix: "Write it inside a resource type map, `google_x { each … }`".to_string(),
             }),
         },
@@ -440,7 +440,7 @@ fn advice(pos: Position, file: &satz::File, use_path: &str, types: &dyn TypeReso
         ),
         Position::NodeMap { .. } | Position::ResourceMap { .. } => "Move the `use` to where the file's entries belong".to_string(),
         Position::File | Position::NodeBody { .. } => format!(
-            "A file that is a list of labelled bodies is used inside the map of their type: `<type> {{ use \"{path}\" }}`, or `use \"{path}\" as <type>`",
+            "A file that is a list of labeled bodies is used inside the map of their type: `<type> {{ use \"{path}\" }}`, or `use \"{path}\" as <type>`",
             path = use_path
         ),
     }
@@ -514,7 +514,7 @@ google_storage_bucket {
 }
 "#;
 
-    /// A bare list: labelled bodies with no type of their own, and a param and its question.
+    /// A bare list: labeled bodies with no type of their own, and a param and its question.
     const LIST: &str = r#"pack contacts version "1.0"
 
 params {
@@ -662,7 +662,7 @@ question customer_shortname {
     }
 
     /// Rule 4, hand-written: a statement stands at the top level of a file. Anywhere else
-    /// it would be read as whatever the position takes — a resource labelled `params`,
+    /// it would be read as whatever the position takes — a resource labeled `params`,
     /// a folder called `question`, an attribute block the provider does not have.
     #[test]
     fn a_statement_written_inside_a_block_is_refused_at_every_position() {

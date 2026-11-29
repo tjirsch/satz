@@ -79,7 +79,7 @@ pub(crate) struct Silenced {
 ///
 /// `reason` has no default: a row without one is a TOML error naming the file and the
 /// table, the way a `deviates` without a reason is a parse error. Unknown keys are
-/// refused for the same reason — a misspelt `subjekt` would otherwise silence a whole
+/// refused for the same reason — a misspelled `subjekt` would otherwise silence a whole
 /// kind without saying so.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

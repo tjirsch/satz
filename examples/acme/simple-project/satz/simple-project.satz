@@ -28,7 +28,7 @@ inputs {
   // the stage: dev, test or prod
   stage       = "dev"
   // the four-digit cost center the project is billed to
-  cost_centre = "4711"
+  cost_center = "4711"
 }
 
 params {
@@ -77,7 +77,7 @@ google_project {
     project_id      = "${{interface.customer_shortname}}-{application}-{stage}"
     folder_id       = "${{interface.shop.delegated_folder}}"
     billing_account = billing_account
-    labels          = { cost_centre = cost_centre }
+    labels          = { cost_center = cost_center }
     // The grants below are calls to this API, billed to the project itself.
     project_service = ["cloudresourcemanager.googleapis.com"]
     // One grant per role, each a resource of its own: a group's name reads the inputs, and

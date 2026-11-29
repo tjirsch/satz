@@ -1047,7 +1047,7 @@ fn build(folded: &Folded, ctx: &EmitCtx, rendered: bool) -> Result<Built, String
                     // an `id = ""` block that could never plan
                     return Err(format!(
                         "{}: the member map form (`\"member\" = [roles…]`) needs the scope written in the map for this type; \
-                         add its scope attribute beside the members (`bucket = …`, `service_account_id = …`), or write `{}` as a labelled resource",
+                         add its scope attribute beside the members (`bucket = …`, `service_account_id = …`), or write `{}` as a labeled resource",
                         t, t
                     ));
                 };

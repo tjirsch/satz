@@ -1,4 +1,4 @@
-// Corpus case: `each <list> by <field> { … }` — one labelled body per entry of a list
+// Corpus case: `each <list> by <field> { … }` — one labeled body per entry of a list
 // param, the label the entry's field. Google projects from a list, each with a service
 // account whose label and account id come from the entry; topics from a list a pack adds
 // entries to (`contributes_topics`, ADR 0051) beside the estate's own. The HCL is what

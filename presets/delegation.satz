@@ -32,7 +32,7 @@
 // parent.
 //
 // THE ESTATE ACCOUNT USER GROUP. The group of the entry's `estate_account_user_group`
-// address is created, empty, in the customer's directory, labelled `deploy_<name>_users`.
+// address is created, empty, in the customer's directory, labeled `deploy_<name>_users`.
 // Who is a member is decided in the directory: someone with directory rights adds the
 // workload team's people to it. Creating a group needs the Groups Admin role in the Google
 // admin console for the organization's estate account (`satz update-prerequisites` names
@@ -110,7 +110,7 @@ google_cloud_identity_group {
 
 // ---- per delegation: its infrastructure project, account and state bucket ---------------
 
-// The project is labelled `deploy_<name>`, so a delegated project may carry the
+// The project is labeled `deploy_<name>`, so a delegated project may carry the
 // delegation's own name.
 google_project {
   each delegations by name as "deploy_{each.name}" {

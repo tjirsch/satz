@@ -236,7 +236,7 @@ pub fn reads_of_value(v: &Value, out: &mut BTreeSet<String>) {
 }
 
 /// What gives a named use's resources their prefix: every resource it declares — an entity,
-/// a folder, a project, a labelled grant resource — is written as `<name>__<label>`, every
+/// a folder, a project, a labeled grant resource — is written as `<name>__<label>`, every
 /// reference to one of them is rewritten, and the folder and project steps of a structural
 /// path follow. A grant of a grant map keeps its address — its identity is the member, the
 /// role and the scope, and the scope follows the node it names.

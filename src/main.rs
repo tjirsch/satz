@@ -5,6 +5,12 @@ mod schema;
 mod settings;
 #[cfg(test)]
 mod source_gate;
+#[cfg(test)]
+mod language_examples;
+#[cfg(test)]
+mod adr_index;
+#[cfg(test)]
+mod pack_commands;
 mod emit_shared;
 mod emitter;
 mod interface;
@@ -459,7 +465,7 @@ pub(crate) enum Commands {
         wrap_all: bool,
         /// state/live shapes: a grant one principal holds on two folders or
         /// two projects — `error` refuses the import naming them, `counter`
-        /// writes the second and later as labelled resources with a running
+        /// writes the second and later as labeled resources with a running
         /// number (the map form writes one address per member and role)
         #[arg(long, value_enum, default_value_t)]
         on_collision: crate::discovery::OnCollision,
@@ -914,13 +920,13 @@ pub(crate) enum Commands {
     /// Judge one pack against the library's own bar: it parses, it is formatted, its header says what it is, its version has a changelog row, it carries no value shaped like private data, it declares no membership, it runs no legacy constraint beside its managed replacement, every type it writes has a prerequisite row, and it transpiles
     ///
     /// A pack is a fragment, so satz folds it into an estate to see what it writes:
-    /// a synthesised one — the documented example params, the pack's own declared
+    /// a synthesized one — the documented example params, the pack's own declared
     /// defaults — unless `--against` names a real estate. Exits non-zero when the
     /// pack does not clear the bar.
     ReviewPreset {
         /// The pack file to review (.satz)
         pack: PathBuf,
-        /// Judge it inside this estate instead of a synthesised one
+        /// Judge it inside this estate instead of a synthesized one
         #[arg(long, value_name = "ESTATE")]
         against: Option<PathBuf>,
         /// Output format — json carries the messages an editor already reads
@@ -1060,7 +1066,7 @@ pub(crate) enum Commands {
     ReviewPack {
         /// The pack file to review (.satz)
         pack: PathBuf,
-        /// Judge it inside this estate instead of a synthesised one
+        /// Judge it inside this estate instead of a synthesized one
         #[arg(long, value_name = "ESTATE")]
         against: Option<PathBuf>,
         /// Output format — json carries the messages an editor already reads
@@ -2533,7 +2539,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             let ceiling = crate::mcp::Level::parse(&allow)?;
             // The root is the estate's own directory — the one holding config.toml,
-            // its presets and its schemas — canonicalised, because the client starts
+            // its presets and its schemas — canonicalized, because the client starts
             // the server from a working directory of its own.
             let root = crate::fsx::canonicalize(&config_dir)
                 .map_err(|e| format!("{}: {}", config_dir.display(), e))?;
@@ -4731,7 +4737,7 @@ struct EmittedProvider {
 
 /// The default provider's billing project and identity, out of `providers.tf`.
 ///
-/// The DEFAULT provider is the block labelled `google` whose `alias` is
+/// The DEFAULT provider is the block labeled `google` whose `alias` is
 /// `"google"`: the one every written resource without a provider of its own
 /// uses. Each per-project alias bills to its own project, so taking whichever
 /// block came first would make the answer depend on emission order.
@@ -4783,7 +4789,7 @@ fn default_google_provider<'a>(blocks: impl IntoIterator<Item = &'a hcl::Block>)
 ///
 /// The estate commands derive it from the estate's params
 /// (`configure_estate_impersonation`); these two are handed a directory and no
-/// estate, so they read the artefact instead. Same rule, same identity — the
+/// estate, so they read the artifact instead. Same rule, same identity — the
 /// emitter writes that attribute from those same params.
 fn configure_emitted_impersonation(provider: &EmittedProvider) -> Result<(), String> {
     crate::gcp::configure_impersonation(provider.impersonate.clone())
@@ -6354,7 +6360,7 @@ mod command_groups {
         // One binding call per site, plus each function's own definition. Two
         // functions, because a command given an estate derives the identity from
         // its params and a command given only the written directory reads it out
-        // of the artefact `tofu` reads.
+        // of the artifact `tofu` reads.
         // Both definitions live in main.rs; the arms that call them live in main.rs and,
         // since `run_adopt` moved, in adopt.rs. Each file contributes its calls, and the
         // two definitions are subtracted once.

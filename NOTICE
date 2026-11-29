@@ -17,7 +17,7 @@ limitations under the License.
 Third-party material in this distribution
 -----------------------------------------
 
-The Rust crates satz is compiled from
+The Rust crates satz is built from
 
     Their license texts — one copy per crate, as the crate ships it — are in
     THIRD-PARTY-LICENSES.md, which travels beside this file in every release
@@ -28,7 +28,7 @@ The Rust crates satz is compiled from
 
 Typst, and the fonts it typesets with
 
-    `--format pdf` is typeset by Typst, compiled into this binary rather than
+    `--format pdf` is typeset by Typst, built into this binary rather than
     called as a tool, so a PDF needs nothing installed. The engine and the eight
     font faces in assets/fonts/ travel with the binary.
 
@@ -37,7 +37,7 @@ Typst, and the fonts it typesets with
     https://github.com/typst/typst
 
     The font faces in assets/fonts/, taken from the `typst-assets` crate and
-    compiled into this binary:
+    built into this binary:
 
     Libertinus Serif, regular / bold / italic / bold italic — Copyright (c)
     2012-2024 The Libertinus Project Authors. Licensed under the SIL Open Font

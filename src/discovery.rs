@@ -37,7 +37,7 @@ const ATTRIBUTION_LABEL: &str = "goog-terraform-provisioned";
 /// never move), so two such edges write ONE Terraform address and the transpile
 /// refuses. `Error` refuses at import instead, naming the edges and the switch;
 /// `Counter` keeps the first edge in the map form and writes each further one
-/// as a labelled resource under its own node, with a running number in the
+/// as a labeled resource under its own node, with a running number in the
 /// label. Import only: a written estate is its author's responsibility.
 ///
 /// The value parser of `satz import --on-collision`: its help lists `error` and
@@ -3503,7 +3503,7 @@ fn grant_entry_import_id(v: &serde_yaml::Value) -> Option<String> {
 pub fn resolve_grant_collisions(config: &mut Config, mode: OnCollision) -> Result<Vec<String>, String> {
     type Edge = (String, String, String); // (type, member, role)
     // pass 1: every edge with the nodes holding it, in visiting order, and
-    // every label already taken per type (a labelled grant is an address)
+    // every label already taken per type (a labeled grant is an address)
     let mut sites: BTreeMap<Edge, Vec<String>> = BTreeMap::new();
     let mut taken: BTreeSet<(String, String)> = BTreeSet::new();
     visit_nodes(config, &mut |node, extra| {
@@ -3542,11 +3542,11 @@ pub fn resolve_grant_collisions(config: &mut Config, mode: OnCollision) -> Resul
             msg.push_str(&format!("  {} {} {} on {}\n", tf_type, member, role, nodes.join(", ")));
         }
         msg.push_str(
-            "`--on-collision counter` keeps the first in the map form and writes the others as labelled resources with a running number; or edit the estate by hand",
+            "`--on-collision counter` keeps the first in the map form and writes the others as labeled resources with a running number; or edit the estate by hand",
         );
         return Err(msg);
     }
-    // pass 2: every node but the first gives the edge up to a labelled resource
+    // pass 2: every node but the first gives the edge up to a labeled resource
     let first_of: BTreeMap<Edge, String> = colliding.into_iter().map(|(e, nodes)| (e, nodes[0].clone())).collect();
     let mut notes = Vec::new();
     visit_nodes(config, &mut |node, extra| {
@@ -3876,7 +3876,7 @@ mod key_tests {
 
 #[cfg(test)]
 mod shape_tests {
-    //! The forms the live shape writes: folders labelled by display name,
+    //! The forms the live shape writes: folders labeled by display name,
     //! the platform's own resources skipped under the pattern that matched.
     use super::*;
 
@@ -3906,7 +3906,7 @@ mod shape_tests {
     #[test]
     fn a_bucket_grant_is_a_pinned_map_per_bucket() {
         // two buckets, one member, one role: two maps under one key, each
-        // pinned to its bucket, never a labelled `<bucket>-<role>-<member>`
+        // pinned to its bucket, never a labeled `<bucket>-<role>-<member>`
         let mut extra = HashMap::new();
         for bucket in ["a", "b", "a"] {
             push_pinned_grant(&mut extra, "google_storage_bucket_iam_member", "bucket", bucket, "group:x@example.com", "roles/storage.objectViewer", Some(format!("b/{} roles/storage.objectViewer group:x@example.com", bucket)));
@@ -3995,7 +3995,7 @@ mod collision_tests {
         let a = grants(&config, "a");
         assert_eq!(a.get("user:x@example.com").unwrap().as_sequence().unwrap().len(), 2);
         // the second: the member line held nothing else and is gone; the edge
-        // is a labelled resource carrying its own import id
+        // is a labeled resource carrying its own import id
         let b = grants(&config, "b");
         assert!(b.get("user:x@example.com").is_none(), "{:?}", b);
         let labelled = b.get("folderAdmin_x_2").unwrap().as_mapping().unwrap();

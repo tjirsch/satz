@@ -112,8 +112,8 @@ pub enum Entry {
     /// `<name>.<param>`, and every resource it declares is written as `<name>__<label>`.
     /// Only at the top level of the estate file, never with `as`.
     Use { path: String, as_key: Option<String>, named: Option<String>, when: Option<String>, line: usize },
-    /// `each <list param> by <field> { … }` inside a resource type map: one labelled body
-    /// per entry of the list, labelled by the entry's `<field>`; `{each.x}` and `each.x` in
+    /// `each <list param> by <field> { … }` inside a resource type map: one labeled body
+    /// per entry of the list, labeled by the entry's `<field>`; `{each.x}` and `each.x` in
     /// the body read the entry's fields. `each <list> by <field> when <field> { … }` writes the
     /// body only for the entries that carry the second field with a value that is not empty,
     /// `when not <field>` only for the others. `each <list> by <field> as "<label>"` labels
@@ -297,7 +297,7 @@ pub struct OffersDecl {
     pub phase: Option<String>,
     /// the resource type map the line is written inside
     /// (`google_essential_contacts_contact`), for a pack that is a bare list of
-    /// labelled bodies; every other line stands at the top level
+    /// labeled bodies; every other line stands at the top level
     pub block: Option<String>,
     /// the line is written by hand, never by satz; the reason why
     pub by_hand: Option<String>,
@@ -2047,7 +2047,7 @@ impl P {
                             l,
                             format!(
                                 "offers \"{}\": block = \"{}\" names a node of the estate, and a pack is used at the top level — \
-                                 `block` names the resource type map a bare list of labelled bodies is written inside, \
+                                 `block` names the resource type map a bare list of labeled bodies is written inside, \
                                  `google_essential_contacts_contact`",
                                 o.path, b
                             ),

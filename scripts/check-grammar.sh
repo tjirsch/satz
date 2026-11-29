@@ -69,7 +69,7 @@ if missing:
         "  Add the rule in the grammar repository, then bump `rev` in editors/zed/extension.toml."
         % (len(missing), ", ".join(missing))
     )
-print(f"check-grammar: {len(keywords)} statement(s) satz parses, all modelled by the grammar")
+print(f"check-grammar: {len(keywords)} statement(s) satz parses, all modeled by the grammar")
 PY
 
 # 2. every Satz file of this checkout

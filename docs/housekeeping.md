@@ -43,7 +43,10 @@ ships it).
 | `src/privacy_shapes.rs` (the gate's content rules, a second copy of `scripts/check-names.sh`'s) | by hand, in the same change as the script | a rule of the gate changes | `cargo test` (`the_gate_script_and_satz_flag_the_same_tokens_in_every_corpus_file`): both copies over `tests/privacy-shapes/`, token by token |
 | `docs/competitive.md` | a competitive re-audit, by hand | quarterly, or a phase gate | **nothing** |
 | `tests/assets/*.json` (three Cloud Asset Inventory assets in the form the API returns them, read by the import's unit tests in `src/discovery.rs`) | by hand, in the form `ListAssets` returns an asset | Google changes the form of an asset | **nothing** |
-| `scripts/check-wording.txt` (the patterns for the glossary's "Words not used") | by hand, in the same change as `docs/glossary.md` | a glossary entry is added or changed | **nothing** — a word the glossary rules out and the list has no pattern for passes |
+| `scripts/check-wording.txt` (the patterns for the glossary's "Words not used", and the list's own spelling patterns) | by hand, in the same change as `docs/glossary.md` | a glossary entry is added or changed | **nothing** — a word the glossary rules out and the list has no pattern for passes |
+| the examples in `docs/language.md` (every code fence marked `satz`) | by hand, in the same change as the language | the language changes (`crates/satz-core/src/satz.rs`) | `cargo test` (`language_examples`): every fence marked `satz` parses, and every fence carries an info string |
+| `docs/adr/README.md` (the index: one row per decision record, with its status) | by hand, in the same change as the record | a record is added, or its status line changes | `cargo test` (`adr_index`): a record without a row, a row without a record, a row short of a cell, a status that names other records or begins with another word than the record's, a relative link to no file |
+| the satz command lines the packs embed (the `run` of a `notice`, the `args` of a build step) | by hand, in the same change as the command | a command, a flag or a required argument of the CLI changes | `cargo test` (`pack_commands`): each line is given to the binary's argument parser, which runs nothing |
 | `skills/security-review/assets/measures.yaml` (the remediation measures per CIS control) | by hand, from the benchmark and the packs | a benchmark release; a pack that covers a control is added or renamed | **nothing** |
 | the tool pins of the workflows (`cargo-dist-version` in `dist-workspace.toml`, `WANT` for `cargo-about` in `scripts/update-third-party-licenses.sh`, `astral-sh/setup-uv`, Node for the grammar job) and the tools taken unpinned (Rust `stable`, OpenTofu) | by hand | a tool release | a moved `cargo-dist-version`: the `release-workflow` job; the others: **nothing** |
 | `editors/zed/extension.toml` (the pinned tree-sitter grammar) | by hand: a commit in the grammar repository, then the pin | the language changes (`crates/satz-core/src/satz.rs`) | `scripts/check-grammar.sh`: the `grammar` job of `smoke.yml` on every pull request and every push to `main`, and the grammar repository's own weekly CI against a fresh clone of this one |
@@ -284,6 +287,37 @@ licenses ask a redistributor to carry with the files; `include` in
 `NOTICE` and `THIRD-PARTY-LICENSES.md`. The privacy gate skips the whole directory:
 upstream bytes and upstream license text, written by nobody here.
 
+## The docs and the packs against the binary
+
+Three gates in `cargo test` read text that nothing runs, each in a file of its own
+under `src/`:
+
+- **Every example in the language reference parses** (`src/language_examples.rs`). A
+  code fence in `docs/language.md` carries an info string. `satz` is Satz that stands
+  alone — a file, or statements — and the test parses each one with satz-core's parser,
+  the one `satz transpile` reads an estate with. `satz-fragment` is an excerpt that needs
+  its surroundings and is not parsed. `text` is a message or a report, `ebnf` a grammar
+  line, and `hcl`, `bash`, `python`, `yaml`, `toml` and `json` are what they name. A
+  `satz` fence that does not parse fails at the line of the fence with the parser's
+  message; a fence with no info string, or one outside this list, fails too. An example
+  that fails is corrected; an excerpt is marked `satz-fragment`.
+- **The index of the decision records follows the records** (`src/adr_index.rs`). The
+  test reads `docs/adr/README.md` and every record's `**Status:**` line. It fails on a
+  record with no row, a row that links no file, a row with fewer cells than the table's
+  header, a row whose status cell begins with another word than the record's status
+  (`accepted`, `superseded`, `proposed`, `rejected`) or names another set of records —
+  every four-digit number that begins with `0`, the record's own left out — and on a
+  relative link in any file of `docs/adr/` that leads to no file. A status changes in
+  the record and in its row in the same change.
+- **A satz command line a pack embeds is one satz takes** (`src/pack_commands.rs`). The
+  test reads every pack under `presets/` and `packs/` and takes the satz invocations out
+  of the string values of `run` and `args`: a shell line is cut at `&&`, `||`, `;` and
+  `|`, and a piece whose first word is `satz`, or a path ending in `/satz`, is one. Each
+  `{param}` and `<placeholder>` becomes a word, and the line goes to the argument parser
+  of the binary, which parses and runs nothing. A missing required argument, an unknown
+  flag and an unknown command fail the test at the pack's file and line with the
+  parser's message. A satz command line in the prose of a `text` or a `why` is not read.
+
 ## Versions
 
 - **Provider pin** (`provider_version`, currently 7.14.1, in each estate's
@@ -442,13 +476,23 @@ scripts/check-wording.sh --staged   # the staged files
 scripts/check-wording.sh FILE...    # the named files
 ```
 
-**What it reads.** Markdown, Satz, Rust, shell, Python and TOML sources. Of a Rust
+**What it reads.** Markdown, Satz, Rust, shell, Python and TOML sources, and `NOTICE`. Of a Rust
 source it reads the comments and the string literals of more than one word; an
 identifier and a one-word literal are names in the format and keep their words. It
 does not read the decision records before 0093, the changelogs, the glossary, its
 decision record (0095), the word list, `presets/docs/`, the German-language skill files
-or third-party trees — and no file of another kind: `NOTICE` and the workflows under
-`.github/` are not judged.
+or third-party trees — and no file of another kind: the workflows under `.github/` are
+not judged.
+
+**Spelling.** The glossary's rule is American spelling, with one example. The patterns
+for it are the list's own, one per British form: `artifact` written with an `e`, the
+doubled `l` before `-ed`, `-ing` and `-er` (`labeled`, `modeled`, `canceled`), an `s`
+where the American form is `-ize`, `-ization` or `-yze`, the `-t` form of `misspelled`,
+and `center` written `-re`. The `-ize` pattern names the letters a British form has
+before its `s` (`-al`, `-n`, `-or`, `-it`, `-im`, `-ic`, `-es` and their like), so the
+words American spelling ends in `-ise` — `otherwise`, `exercise`, `promise`,
+`enterprise`, `advertise`, `surprise`, `raise` — do not match. An identifier that carries
+a British form is exempted by an `allow` line that names it.
 
 **What it cannot find.** The list finds a wording a pattern can describe. A glossary
 term used for another meaning has no pattern and is for review, and so is a spelling
@@ -457,7 +501,7 @@ the list has no line for.
 The pre-commit hook runs it after the privacy gate (`.githooks/pre-commit`), and CI
 runs it on every pull request and every push to `main` (`names-gate.yml`, job
 `privacy`). The word list is kept by hand, in the same change as the glossary entry it
-follows; nothing compares the two.
+follows; nothing compares the two. A spelling pattern follows no entry.
 
 ## `smoke.sh` — the command matrix
 
@@ -474,9 +518,8 @@ configuration that asks for the organization, in `tests/smoke/tf-handwritten/`; 
 the refusal a `.yaml` estate gets from `import` and from `transpile`, `adopt` (a
 sign-in error without a sign-in file), `scan` against a stand-in `checkov` that prints a
 report, the MCP server, then `cargo test`. Of the server's 36 tools the matrix holds
-`tools/list` to the exact set and calls 29; `satz_add_entry`, `satz_set_entry`,
-`satz_remove_entry`, `satz_prowler`, `satz_review_preset`, `satz_check_presets` and
-`satz_restrict` are in the listed set and are not called. The providers every `tofu init` needs are
+`tools/list` to the exact set and calls 35; `satz_check_presets` downloads the library
+to compare, so it is in the listed set and is not called. The providers every `tofu init` needs are
 downloaded once, into `TF_PLUGIN_CACHE_DIR` (default
 `~/.cache/satz-smoke/tofu-plugins`).
 

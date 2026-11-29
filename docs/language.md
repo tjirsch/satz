@@ -48,7 +48,7 @@ hierarchy) **not one attribute name differs**. What you know about
 The audit-log bucket from the shipped `organization-audit-logsink` pack, as
 the pack writes it in Satz and as satz writes it to the HCL code:
 
-```
+```satz
 google_storage_bucket {
   org_audit_logs {
     project                     = "${{google_project.logsink_project.project_id}}"
@@ -163,7 +163,7 @@ addition is one line or a few, shown against the shipped CIS pack.
 
 **Include a pack** — the CIS baseline, one line:
 
-```
+```satz
 use "presets/cis/CIS-GCP-Foundation-4.0.satz" when use_cis_baseline
 ```
 
@@ -171,7 +171,7 @@ use "presets/cis/CIS-GCP-Foundation-4.0.satz" when use_cis_baseline
 An estate whose contact addresses are on a different domain than its organization
 binds:
 
-```
+```satz
 params {
   essential_contacts_allowed_domains = ["@example.net"]
 }
@@ -180,14 +180,14 @@ params {
 **Decline one control it provides** — no fork, one line; if upstream removes the
 policy, the `suppress` matches nothing and the transpile fails:
 
-```
+```satz
 suppress google_org_policy_policy "compute-managed-requireOsLogin"
 ```
 
 **Record the reason** — the control then reads ⚠ *deviation* in every report,
 not ✓ or ✗:
 
-```
+```satz
 claim "cis-gcp" "4.0" "4.4" deviates {
   resources     = ["google_org_policy_policy.compute_managed_requireOsLogin"]
   reason        = "A service here depends on metadata SSH keys; enforcing OS Login breaks it."
@@ -198,7 +198,7 @@ claim "cis-gcp" "4.0" "4.4" deviates {
 **Include a bare list as a map's content**, or **conditionally**
 (`tests/smoke/yaml/showcase.satz`):
 
-```
+```satz
 use "showcase-policies.satz" as google_org_policy_policy
 use "showcase-optional.satz" when want_optional
 ```
@@ -308,7 +308,7 @@ transpiles, formats and compares exactly as its LF twin, triple-quoted strings a
 
 **Comments**
 
-```
+```satz
 # hash to end of line
 // slashes to end of line
 /* block comment,
@@ -327,7 +327,7 @@ names, block keywords, resource types, map keys and param references.
 form that may contain a raw newline; `{param}` interpolates in both forms —
 the doubled-brace escape is under **Interpolation** below):
 
-```
+```satz-fragment
 "europe-west3"
 
 """
@@ -347,7 +347,7 @@ statement string — a `use` path, a claim's header, `reason`, `interpretation`,
 question's texts, an export's or interface's name, an action's name and `run` — is literal,
 and `{…}` in one is refused: `no interpolation allowed`.
 
-```
+```satz
 parent = "organizations/{customer_organization_id}"
 email  = "essential-contacts-all@{customer_domain}"
 ```
@@ -355,7 +355,7 @@ email  = "essential-contacts-all@{customer_domain}"
 **Literal braces are doubled**, because Terraform's `${…}` and JSON policy
 parameters both contain braces:
 
-```
+```satz-fragment
 parameters = "{{\"allowedDomains\" : [\"@{customer_domain}\"]}}"
              ↑↑ literal { }                      ↑ interpolated param
 
@@ -371,7 +371,7 @@ an exploded grant, which are addresses satz writes to the HCL code that the esta
 never wrote as blocks. A reference naming nothing is a transpile error that says where it was
 written and lists the labels of that type that do exist:
 
-```
+```text
 references to resources this estate does not write (1)
 
 error    written-reference  satz/main.satz:26
@@ -445,7 +445,7 @@ type map (§6.9).
 
 **Header**
 
-```
+```satz-fragment
 estate acme                        # a customer estate
 pack   monitoring.audit_logsink version "1.1"
 ```
@@ -466,7 +466,7 @@ The header is optional in fragment files that are only ever `use`d.
 
 Params are **declarations with defaults**:
 
-```
+```satz
 params {
   customer_organization_id = "123456789012"
   customer_shortname       = "acme"
@@ -560,7 +560,7 @@ Resolution rules:
 A param named `contributes_<param>` is not a param: it is a **contribution**, the entries
 a pack adds to the list param `<param>` that another file declares.
 
-```
+```satz
 pack billing_export version "1.0"
 
 params {
@@ -624,7 +624,7 @@ resource "google_storage_bucket" "probe" {
 A pack's params are its contract, and the comment travels with the default.
 From the shipped CIS pack:
 
-```
+```satz
 params {
   // essentialcontacts.managed.allowedContactDomains: the DOMAINS whose
   // addresses may be set as essential contacts (each entry `@domain`).
@@ -639,21 +639,21 @@ params {
 
 #### `inputs` — a template's contract, the values a reader binds
 
-```
+```satz
 inputs {
   // the application the project serves: lowercase letters, digits and `-`
   application = "shop"
   // the stage: dev, test or prod
   stage       = "dev"
   // the four-digit cost center the project is billed to
-  cost_centre = "4711"
+  cost_center = "4711"
 }
 
 google_project {
   project {
     name            = "{application}-{stage}"
     project_id      = "${{interface.customer_shortname}}-{application}-{stage}"
-    labels          = { cost_centre = cost_centre }
+    labels          = { cost_center = cost_center }
   }
 }
 ```
@@ -673,14 +673,14 @@ variable holds; an object is refused. The value in the block is the example valu
   name as written and its description the comment lines directly above the input, with
   the type its value has; `terraform.tfvars` carries the bound value as `<name> = …`; and
   every resource that reads the input reads `var.<name>` — bare where the input is the
-  whole value (`labels = { cost_centre = var.cost_centre }`), inside a template where text
+  whole value (`labels = { cost_center = var.cost_center }`), inside a template where text
   holds it (`project_id = "${local.interface_static.customer_shortname}-shop-${var.stage}"`).
   A `google_project` whose id reads an input gets a provider alias that reads it too. A
   team working in OpenTofu alone edits `terraform.tfvars`, or passes `-var`, and the HCL
   follows; the Satz file is unchanged.
 - **Bound two ways.** A using document's `params { … }` binds a pack's input as it binds
-  any param — a thin estate, `params { cost_centre = "4711" } use "simple-project.satz"`, is the
-  committed form. `satz transpile <template> --input cost_centre=4711` (repeatable;
+  any param — a thin estate, `params { cost_center = "4711" } use "simple-project.satz"`, is the
+  committed form. `satz transpile <template> --input cost_center=4711` (repeatable;
   `--plan` and `--apply` run on the result) binds one for the run, winning over every
   file: a string is taken as written, a number, a bool or a list read as Satz writes one
   (`--input regions='["europe-west3"]'`), checked against the input's kind. A name no file
@@ -692,7 +692,7 @@ variable holds; an object is refused. The value in the block is the example valu
   `question` (a reader binds an input, nobody is asked), in an `entries` statement, in an
   `action`'s args, in a `suppress`, in one of satz's own keys (`"import-id"`, `private`,
   `lifecycle`, `provider`, `project_service` — satz reads those, not the plan), in the
-  `terraform` block (a backend takes no variable), and by a param (`x = "{cost_centre}"`:
+  `terraform` block (a backend takes no variable), and by a param (`x = "{cost_center}"`:
   the param would fix the example value where the HCL reads the variable). The `providers`
   block may read one.
 - **A pack's inputs are its contract** in the canonical form: an input's default or its
@@ -701,7 +701,7 @@ variable holds; an object is refused. The value in the block is the example valu
 
 #### `locals` — values a file keeps to itself
 
-```
+```satz
 params {
   customer_shortname = "corp"
 }
@@ -841,7 +841,7 @@ or the export they belong to.
 
 **Simple** — one organization policy:
 
-```
+```satz
 google_org_policy_policy {
   "compute-managed-requireOsLogin" {
     name   = "compute.managed.requireOsLogin"
@@ -887,7 +887,7 @@ apply in parallel; `depends_on` changes no plan.
 **Nested blocks** — a bucket with a nested block, a single block, and a
 *repeated* block:
 
-```
+```satz
 google_storage_bucket {
   audit_logs {
     name                        = audit_bucket_name
@@ -963,7 +963,7 @@ live group does not report it, so without this an *adopted* group would plan as
 
 #### `each` — one labeled body per entry of a list
 
-```
+```satz
 params {
   event_topics = [
     { name = "orders" retention = "86400s" },
@@ -996,7 +996,7 @@ object, or `false`, is skipped. `when not <field>` writes it for exactly those e
 Two `each` over one list, one `when` and one `when not`, write every entry once — a body
 that names a resource only some entries have, beside one that names none:
 
-```
+```satz
 google_pubsub_subscription {
   each event_topics by name when subscription {
     name    = "{each.subscription}"
@@ -1014,7 +1014,7 @@ the field's value. The string reads the entry as the body does, `{each.x}`, and 
 is written before a `when`. Several `each` over one list then write several resources of
 one type per entry, each under a label that says which one it is:
 
-```
+```satz
 google_pubsub_topic {
   each event_topics by name {
     name    = "{customer_shortname}-{each.name}"
@@ -1052,7 +1052,7 @@ one address declared twice. `each` without `by`, or `each { … }`, is a label n
 
 #### `when` — an attribute or a block under a condition
 
-```
+```satz
 google_storage_bucket {
   documents {
     name     = "{customer_shortname}-documents"
@@ -1079,7 +1079,7 @@ the condition leaves out is not in the HCL: no `count`, no empty block.
 Inside an `each`, a condition also reads the entry: `when each.<field>` writes the
 attribute or the block for the entries that carry the field with a value.
 
-```
+```satz
 google_pubsub_topic {
   each event_topics by name as "{each.name}_dead_letter" {
     name    = "{customer_shortname}-{each.dead_letter}-dead-letter"
@@ -1109,7 +1109,7 @@ condition at the top level of a file.
 Grant resources take a **member → roles** shape. The member is the key, usually
 interpolated; a role is a string, or an object when it carries a condition:
 
-```
+```satz
 google_organization_iam_member {
   "group:gcp-org-admins@{customer_domain}" = [
     "roles/resourcemanager.organizationAdmin",
@@ -1224,7 +1224,7 @@ map is written in, and every other type writes its scope in the map — one key
 that cannot be a member, because a member is always `<type>:<value>` (or one of
 the two reserved forms `allUsers` and `allAuthenticatedUsers`):
 
-```
+```satz
 google_storage_bucket_iam_member {
   bucket = "${{google_storage_bucket.audit_logs.name}}"
   "group:gcp-auditors@{customer_domain}" = [
@@ -1257,7 +1257,7 @@ addresses from the scope and the members, so two entries that name one scope and
 merge into one grant; the entry's label names nothing. The showcase grants a group on every
 topic of `event_topics` with one map:
 
-```
+```satz
 google_pubsub_topic_iam_member {
   each event_topics by name {
     topic = "${{google_pubsub_topic.{each.name}.id}}"
@@ -1271,7 +1271,7 @@ google_pubsub_topic_iam_member {
 The same grant as a **labeled resource** is equally valid, and is the form to
 use for a single edge or when the scope differs per member:
 
-```
+```satz
 google_storage_bucket_iam_member {
   audit_viewer {
     bucket = "${{google_storage_bucket.audit_logs.name}}"
@@ -1288,7 +1288,7 @@ Memberships stay **out of packs**: packs define groups, humans grant membership.
 Nesting **is** the parent reference — `parent` and `folder_id` follow from the
 block a resource stands in:
 
-```
+```satz
 google_folder {
   workloads {
     display_name = "Workloads"
@@ -1340,7 +1340,7 @@ schema decides.
 A project may **say** its parent instead of standing in it
 (`tests/smoke/yaml/showcase.satz`, "a project whose parent is SAID"):
 
-```
+```satz
 params {
   archive_project_folder = "google_folder.infra.name"
 }
@@ -1375,7 +1375,7 @@ wherever the pack's `use` line stands.
 A top-level folder says its parent the same way
 (`tests/smoke/yaml/folder-parent.satz`, ADR 0085):
 
-```
+```satz
 params {
   team_folder_parent = "google_folder.workloads.name"
 }
@@ -1426,7 +1426,7 @@ is the only adoption surface in the language — the *result* of resolving a
 live resource, declarative and visible in `tofu plan` — and it is honored on
 every resource the transpile writes:
 
-```
+```satz
 google_folder {
   workloads {
     "import-id"  = "folders/123456789"
@@ -1501,7 +1501,7 @@ two name, and the error names the one missing. The mode also decides
 which identity the estate's live commands run as, so `whoami`, `migrate` and every
 command that runs as the estate refuse the same value with the same reason:
 
-```
+```satz
 terraform {
   backend {
     local { path = "terraform.tfstate" }
@@ -1537,7 +1537,7 @@ ones enabled on the project they live in.
 
 ### 6.9 `use` — composition
 
-```
+```satz
 use "presets/cis/CIS-GCP-Foundation-4.0.satz" # a pack that carries its own types
 google_essential_contacts_contact { use "presets/essential-contacts-organization.satz" } # inside a map
 use "presets/essential-contacts-organization.satz" as google_essential_contacts_contact # as: same thing
@@ -1567,7 +1567,7 @@ project is created in with a param of its own
 (`logsink_project_folder`, `mdc_mgmt_project_folder`). A `use` in a node's body is
 refused, naming the node and the param to bind:
 
-```
+```text
 `use "presets/monitoring/organization-audit-logsink.satz"` stands in the body of `google_folder.infra_folder`, which holds the estate's own resources — a pack is used at the top level of a file. Move the line to the top level. A pack that creates a project names the folder it is created in with a param of its own — `logsink_project_folder` in `presets/monitoring/organization-audit-logsink.satz`, `mdc_mgmt_project_folder` in `presets/integrations/microsoft-defender-for-cloud.satz` — so bind that param to `google_folder.infra_folder.name` in the estate's `params { … }`. Every other pack writes the same resources wherever its line stands
 ```
 
@@ -1578,7 +1578,7 @@ list of labels, like the contacts pack above or `showcase-policies.satz`, is `us
 inside the map of its type. An entry that does not fit is an error at the `use` line,
 naming the entry's line in the used file:
 
-```
+```text
 use "presets/cis/cmek.satz" inside `google_folder { … }`: presets/cis/cmek.satz:58 does not belong there — `google_org_policy_policy { … }` opens a map of its own, and directly inside `google_folder { … }` every key is a name — it is read as a folder named `google_org_policy_policy`. A file used inside `google_folder { … }` holds named folders. This one declares its own resource types, so it is written bare, at the top level: `use "presets/cis/cmek.satz"`
 ```
 
@@ -1604,7 +1604,7 @@ above the project — the organization, a folder, the Cloud Identity customer, t
 account — so the position of the `use` does not place them. That is what lets ONE file
 declare a project together with the groups that go with it:
 
-```
+```satz
 // team-platform.satz
 google_project {
   acme_platform_001 {
@@ -1634,7 +1634,7 @@ the resource hierarchy, so nothing above it is placed by standing in its body; w
 there it would reach the organization anyway, which reads as "in this project" and is
 not:
 
-```
+```text
 `google_organization_iam_member { … }` stands in the body of a `google_project`, and it belongs to the organization — not to the project. It is written at the top level of a file, the file that declares the project included: one file declares a project together with the organization-level resources that go with it, and those reach the organization from wherever that file is `use`d
 ```
 
@@ -1647,7 +1647,7 @@ map, `google_folder { … }`, `google_project { … }`, or the body of a folder 
 project, a block whose key is a statement keyword is an error (a `use` is the one
 statement that is also an entry, and stands where §6.9 says):
 
-```
+```text
 `params` is a Satz statement: it is written at the top level of a file, where it goes to the estate's parameter namespace. Directly inside `google_essential_contacts_contact { … }` it is read as a resource `google_essential_contacts_contact.params`. Move it to the top level of the file; one that really is called `params` is written quoted, `"params" { … }`
 ```
 
@@ -1682,7 +1682,7 @@ conflict and a hard error naming both source locations.
 
 #### `named` — one pack used several times
 
-```
+```satz
 use "vm.satz" named web
 use "vm.satz" named db when want_db
 
@@ -1819,7 +1819,7 @@ Every command reads an estate with a named use:
 
 An estate declines something a pack provides, without forking the pack:
 
-```
+```satz
 suppress google_org_policy_policy "compute-managed-requireOsLogin"
 suppress google_organization_iam_member "group:sec@{customer_domain}" role "roles/browser"
 ```
@@ -1844,7 +1844,7 @@ suppressing a conflicted address resolves the conflict.
 
 A suppression that matches nothing is a **hard error**:
 
-```
+```text
 suppress google_org_policy_policy "compute-managed-noSuchPolicy" matches nothing — stale suppression (typo or upstream rename)
 ```
 
@@ -1856,7 +1856,7 @@ fails on the next transpile, so the stale line is removed rather than kept.
 Claims are language syntax, read directly from the source by `require` and
 `report-compliance`. They leave no trace in `main.tf`.
 
-```
+```satz
 claim "cis-gcp" "4.0" "1.4" implements {
   resources = [
     "google_org_policy_policy.iam_managed_disableServiceAccountKeyCreation",
@@ -1918,7 +1918,7 @@ paraphrases, and an `automatability` (`technical` / `partial` /
 
 A duty is where the claim records what code cannot do. From the shipped pack:
 
-```
+```satz
 claim "cis-gcp" "4.0" "4.4" implements {
   resources         = ["google_org_policy_policy.compute_managed_requireOsLogin"]
   interpretation    = "OS Login is required, so VM SSH access is governed by IAM rather than metadata keys."
@@ -1931,7 +1931,7 @@ witnesses present, human step outstanding.
 
 **`deviates` — declining a control**
 
-```
+```satz
 claim "cis-gcp" "4.0" "4.4" deviates {
   resources     = ["google_org_policy_policy.compute_managed_requireOsLogin"]
   reason        = "A service here depends on metadata SSH keys; enforcing OS Login breaks it."
@@ -1942,7 +1942,7 @@ claim "cis-gcp" "4.0" "4.4" deviates {
 `reason` is **mandatory** on a deviation and **rejected** on the other kinds.
 Leave it out and the transpile stops:
 
-```
+```text
 claim … deviates: reason = "…" is required (a deviation is a disclosed decision, and the report carries the reason)
 ```
 
@@ -1955,7 +1955,7 @@ and can be declared by a pack fork or by the estate itself.
 
 ### 6.12 `hcl` — raw passthrough
 
-```
+```satz
 hcl {
   resource "google_compute_address" "legacy" {
     name   = "legacy-ip"
@@ -1975,7 +1975,7 @@ The body is captured verbatim, is **never interpolated**, and bypasses the fold,
 so the compliance plane cannot see into it. The reason after `trust` is read as written
 up to the next `"`: it takes no escape and stands on one line. Every transpile says so:
 
-```
+```text
 warning  hcl-passthrough  satz/main.satz:14
     raw HCL passthrough (4 lines) written verbatim — opaque to the compliance plane; no claim
     can cover it. Add `hcl trust "<reason>" { … }` once reviewed.
@@ -2011,7 +2011,7 @@ Because the body is verbatim Terraform, the passthrough is also the way to put a
 script *in the dependency graph* — the one thing [`action`](#613-action--a-step-with-no-provider-resource)
 cannot do:
 
-```
+```satz
 hcl trust "SCC enablement has no provider resource (google 7.14.1)" {
   resource "terraform_data" "scc_services" {
     triggers_replace = [var.customer_organization_id]
@@ -2042,7 +2042,7 @@ step is still part of the deployment.
 `action` names such a step, binds it to a script, and builds its arguments from
 the estate's own parameters:
 
-```
+```satz
 action "scc-services" {
   reason       = "SCC service enablement has no provider resource (google 7.14.1)"
   run          = "scc-enable-all.sh"
@@ -2078,7 +2078,7 @@ because the thing it operates on does not exist yet. A per-project setting with 
 provider binding is the plain case — it cannot be applied to a project the apply
 has not created:
 
-```
+```satz
 action "seed-project-settings" {
   reason       = "the setting has no provider resource, and the project it targets is created by this estate"
   run          = "../scripts/seed-settings.sh"
@@ -2118,7 +2118,7 @@ what it did; nothing about an action reaches `report-compliance`.
 Every transpile of an estate that declares one says so, and unlike `hcl trust`, a
 `reason` does not downgrade the warning, because an action executes a script:
 
-```
+```text
 warning  action  presets/scc/enable.satz:12  scc-services
     `satz run-actions` will execute enable.sh — a pack declares it
       reason: SCC service enablement has no provider resource (google 7.14.1)
@@ -2231,7 +2231,7 @@ A pack declares its params, its claims — and what a human must be asked before
 those params can be filled. Metadata: a question writes nothing, never enters the
 fold, and never reaches the transpile's manifest.
 
-```
+```satz
 params {
   customer_shortname         = none
   default_region             = "europe-west3"
@@ -2272,7 +2272,7 @@ interview and the decisions sheet show the meaning beside it. A param the pack c
 is declared `none` (§6.3), not `""`. `empty` belongs to a question about one param; a
 choice's "none" is its empty answer.
 
-```
+```satz
 params {
   team_folder_name = ""
 }
@@ -2297,7 +2297,7 @@ answer was already yes. satz refuses it at parse time.
 
 #### An exclusive choice
 
-```
+```satz
 params {
   group_model_flat  = true
   group_model_split = false
@@ -2324,7 +2324,7 @@ either binds every option `false`; while no option is on, `none` is what the cho
 offers. So a required choice needs two options and one that is not required needs one
 — the option and none are its two answers:
 
-```
+```satz
 params {
   notice_pubsub = false
 }
@@ -2383,7 +2383,7 @@ A pack that needs one step taken after it goes into an estate names it here. sat
 the notice when the pack is switched on, and keeps showing it until the estate binds the
 notice's param `true`.
 
-```
+```satz
 pack showcase_pack version "1.0"
 
 params {
@@ -2444,7 +2444,7 @@ or the map, which nothing switches on.
 pack in the library. The entry says what an estate's line for that pack looks like and
 where it goes; the entries' order is the order the packs can be adopted.
 
-```
+```satz-fragment
 offers "presets/essential-contacts-organization.satz" {
   when  = use_essential_contacts
   phase = "once the estate runs as the service account — one contact for Google's notices"
@@ -2540,7 +2540,7 @@ estate reads. Each export is an output of the HCL code (`hcl/outputs.tf`, read w
 and a value of the generated interfaces under `interfaces/outgoing/`, beside `hcl/`
 ([workflows: workload estates beside the estate](workflows.md#workload-estates-beside-the-estate)).
 
-```
+```satz
 export "customer_domain"      = customer_domain description "The customer's primary domain"
 export "infra_project_id"     = "${{google_project.infra.project_id}}" description "The infrastructure project"
 export "infra_folder"         = "${{google_folder.infra.name}}" description "The infrastructure folder, folders/<number>"
@@ -2733,7 +2733,7 @@ the delegated resources of workloads
 `interface "<name>"` alone on its line, and its body is data — no param, no resource, no
 statement of an estate:
 
-```
+```satz
 // Generated by satz v<version> from `showcase.satz` (estate `showcase`) — do not edit: …
 interface "archive"
 
@@ -2790,7 +2790,7 @@ and so is a copy of it in the preset library (`satz doc-presets`, `satz preset-g
 
 **`${{interface.<folder>.<value>}}` — an estate reads the values of an interface folder.**
 
-```
+```satz
 use "interfaces/incoming/archive/archive/satz/interface.satz"
 
 google_project {
@@ -2833,7 +2833,7 @@ copied to `interfaces/incoming/archive/`.)
   delegation `data` and works in the delegated projects `data-lake` and `data-mart` names
   each project by its folder:
 
-  ```
+  ```satz
   use "interfaces/incoming/delegation-data/delegation-data/satz/interface.satz"
   use "interfaces/incoming/data-lake/data-lake/satz/interface.satz"
   use "interfaces/incoming/data-mart/data-mart/satz/interface.satz"
@@ -2926,7 +2926,7 @@ written resources or a claim.
 
 #### `each` around `interface` — one interface per entry of a list
 
-```
+```satz
 each event_topics by name {
   interface "{each.name}-events" {
     use interface "audit"
@@ -2961,7 +2961,7 @@ entry or reads a param, a name an entry makes that is no interface name or is `c
 
 #### `entries` — what one entry of a list param looks like
 
-```
+```satz
 entries event_topics {
   key         = "name"
   fields      = ["name", "retention"]
@@ -2999,7 +2999,7 @@ field a pattern names a string or number its pattern matches whole, no key twice
 the pattern does not match is refused naming the entry, the field, the value and the
 pattern:
 
-```
+```text
 entries delegations: entry `payments` has `estate_account_user_group` = "payments-owners", which the list's pattern `[^@: ]+@[^@: ]+` does not match
 ```
 
@@ -3065,11 +3065,11 @@ pack has one, the repository's own has none
 `require` says, before anything touches the cloud, which controls the estate
 *as written* discharges; a claim whose witness is not written reads as broken.
 
-```
+```bash
 satz require cis-gcp-4.0 C0example.satz --config ~/estates/acme --format text --out -
 ```
 
-```
+```text
 require cis-gcp 4.0 — goal view for …/acme/satz/C0example.satz
 
   ◐ 1.1   Corporate login credentials only              — open duties: legacy-superseded, review-allowlist
@@ -3090,7 +3090,7 @@ controls, string-sorted by id.
 On an estate that declines two controls (a fork with `enforce = "FALSE"` and a
 `deviates` claim for each), the same command reads:
 
-```
+```text
   ⚠ 4.4   OS Login enabled                              — DEVIATION (CIS_GCP_Foundation_4_0) Deliberate: an operational service in this organization depends on metadata SSH keys, which enforcing OS Login would break. The constraint is declared and managed here, with enforce = FALSE, so the decision is visible in the estate rather than absent from it. open: identify-service, reassess
   ⚠ 4.6   IP forwarding not enabled on instances        — DEVIATION (CIS_GCP_Foundation_4_0) Deliberate: workloads in this organization require IP forwarding, so the constraint is declared and managed with enforce = FALSE rather than left undeclared. open: identify-workloads, reassess
 
@@ -3100,7 +3100,7 @@ Deviations are disclosed decisions with a stated reason, not gaps — they do no
 
 On an estate with no CIS pack, every row says what would provide it:
 
-```
+```text
   ✗ 1.4   Only GCP-managed service account keys         — unmet. Provides: CIS_GCP_Foundation_4_0
   ✗ 2.2   Sinks for all log entries                     — unmet (no pack in the library provides it)
 ```
@@ -3133,7 +3133,7 @@ verifies a witness, and a project-scoped witness written without a `project`
 reads *unverifiable* with that reason — and for organization policies, compared **by
 value**, because an inventory lists a switched-off policy like an enforced one.
 
-```
+```bash
 satz report-compliance cis-gcp-4.0 C0example.satz --config ~/estates/acme \
   --format markdown --out evidence/cis-4.0.md
 satz report-compliance C0example.satz --config ~/estates/acme \
@@ -3403,7 +3403,7 @@ The estate file is a positional argument, relative to `yaml_dir`.
 Every error carries the file and line and, where a fix exists, names it.
 Verbatim:
 
-```
+```text
 unterminated interpolation '{custome'
 empty interpolation {} (use {{}} for a literal brace)
 newline in single-line string (use """ for multi-line)
@@ -3730,7 +3730,7 @@ for: no Terraform type was chosen, so there is no `to =` to write.
 
 What it cannot generate for is listed with the reason, one line each:
 
-```
+```text
 generate-unmapped: 4 unmapped resource(s) the provider can be asked for, 1 it cannot:
   not generated  //aiplatform.googleapis.com/projects/acme-infra-001/locations/europe-west3/datasets/9 — no import-config
                  row names asset type aiplatform.googleapis.com/Dataset, so there is no Terraform
@@ -3743,7 +3743,7 @@ not the run. What is on disk decides, never the exit code: every resource satz
 asked for gets one of four verdicts, and the ones the provider reported carry its
 own words.
 
-```
+```text
 generate-unmapped: 33 written, 1 written incomplete, 1 refused, 0 unaccounted for:
   written        //dns.googleapis.com/projects/acme-net/managedZones/1234567890 = google_dns_managed_zone.corp
   incomplete     //cloudasset.googleapis.com/organizations/123456789012/feeds/estate = google_cloud_asset_organization_feed.estate
@@ -3790,7 +3790,7 @@ satz reads no YAML estate or pack. `transpile`, `import` and every other command
 take `.satz` and refuse a `.yaml` file by name, pointing at satz v0.71.0 — the
 last release that converts it:
 
-```
+```text
 transpile: estate.yaml is written in the pre-Satz YAML dialect, which satz does not read.
 satz v0.71.0 is the last release that converts it:
 

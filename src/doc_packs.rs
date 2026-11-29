@@ -437,7 +437,7 @@ fn shape(items: &[Entry]) -> Shape {
                             Entry::Use { .. } => entry_text(b),
                             // one label per entry of the list, known once the estate transpiles
                             Entry::Each { list, key, .. } => format!("one per entry of {}, by {}", list, key),
-                            // a labelled body under a condition: there where the param carries a value
+                            // a labeled body under a condition: there where the param carries a value
                             Entry::When { cond, entry, .. } => match entry.as_ref() {
                                 Entry::Map { key, body, .. } => {
                                     s.resources.push(Res { typ: Some(k.clone()), label: key_text(key), off: declared_off(body) });
