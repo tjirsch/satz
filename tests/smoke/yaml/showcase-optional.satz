@@ -13,5 +13,5 @@ google_storage_bucket {
 
 action "optional-step" {
   reason = "never collected: this pack is gated off by `use … when want_optional`"
-  run    = "../scripts/showcase-action.sh"
+  run    = "showcase-pack-action.sh"
 }

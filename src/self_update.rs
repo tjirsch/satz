@@ -6,7 +6,7 @@
 //! `~/.config/satz/satz.toml` and never for a command that owns stdout as a protocol.
 
 use crate::github::{api_error, api_get, API_URL, REPO};
-use crate::settings::{save_global_settings, GlobalSettings};
+use crate::settings::{save_global_settings, GlobalSettings, UpdateFrequency};
 use crate::Commands;
 use serde::Deserialize;
 // The install is unix-only — on Windows `self-update` refuses before any download and says
@@ -23,7 +23,7 @@ use std::path::PathBuf;
 /// Fetches latest release from GitHub and returns (latest_version, html_url) if an update is available.
 pub(crate) async fn check_update_available(client: &reqwest::Client) -> Result<Option<(String, String)>, Box<dyn std::error::Error>> {
     let url = format!("{}/{}/releases/latest", API_URL, REPO);
-    let response = api_get(client, &url).send().await?;
+    let response = api_get(client, &url)?.send().await?;
     if !response.status().is_success() {
         // Surfaced, not swallowed: a 404 here once hid a repo that had no
         // releases at all. The caller prints it and continues with the user's command.
@@ -57,22 +57,30 @@ pub(crate) fn checks_for_updates(cmd: &Commands) -> bool {
     )
 }
 
+/// Whether a run at `now` (seconds since the Unix epoch) asks for a newer release: never,
+/// on every run, or — `daily` — when the last check is 24 hours old or there was none.
+fn check_is_due(settings: &GlobalSettings, now: u64) -> bool {
+    match settings.self_update_frequency {
+        UpdateFrequency::Never => false,
+        UpdateFrequency::Always => true,
+        UpdateFrequency::Daily => settings.last_update_check.is_none_or(|last| now.saturating_sub(last) >= 86400),
+    }
+}
+
+fn unix_now() -> Result<u64, Box<dyn std::error::Error>> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| format!("this machine's clock is set before 1970 ({e}): the update check cannot tell when it last ran"))?
+        .as_secs())
+}
+
 pub(crate) async fn maybe_check_for_updates(settings: &mut GlobalSettings) -> Result<(), Box<dyn std::error::Error>> {
-    let freq = settings.self_update_frequency.as_str();
-    if freq == "never" {
+    if settings.self_update_frequency == UpdateFrequency::Never {
         return Ok(());
     }
-    if freq == "daily" {
-        if let Some(ref last) = settings.last_update_check {
-            let last_ts: u64 = last.parse().unwrap_or(0);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            if now.saturating_sub(last_ts) < 86400 {
-                return Ok(());
-            }
-        }
+    let now = unix_now()?;
+    if !check_is_due(settings, now) {
+        return Ok(());
     }
     let client = reqwest::Client::builder()
         .user_agent("satz-update-checker")
@@ -84,12 +92,8 @@ pub(crate) async fn maybe_check_for_updates(settings: &mut GlobalSettings) -> Re
             None
         }
     };
-    if freq == "daily" {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        settings.last_update_check = Some(now.to_string());
+    if settings.self_update_frequency == UpdateFrequency::Daily {
+        settings.last_update_check = Some(now);
         save_global_settings(settings)?;
     }
     if let Some((version, url)) = update {
@@ -154,7 +158,7 @@ pub(crate) async fn run_self_update( open_docs: bool, check_only: bool, skip_che
         .build()?;
 
     let url = format!("{}/{}/releases/latest", API_URL, REPO);
-    let response = api_get(&client, &url).send().await?;
+    let response = api_get(&client, &url)?.send().await?;
 
     if !response.status().is_success() {
         // `self-update` shares the 60/hour quota with the preset commands, so a
@@ -253,10 +257,10 @@ pub(crate) async fn run_self_update( open_docs: bool, check_only: bool, skip_che
                     let actual = hex::encode(Sha256::digest(&installer_bytes));
                     if actual != expected {
                         return Err(format!(
-                            "Checksum mismatch — installer may have been tampered with.\n\
+                            "The installer does not match its checksum.\n\
                              Expected: {}\n\
                              Got:      {}\n\
-                             Aborting. Download the release manually from {}",
+                             Nothing was installed. Download the release manually from {}",
                             expected, actual, release.html_url
                         ).into());
                     }
@@ -328,7 +332,7 @@ pub(crate) async fn run_self_update( open_docs: bool, check_only: bool, skip_che
                         open_url(DOCS_URL)?;
                     }
                 } else {
-                    return Err("Failed to run installer script".into());
+                    return Err(installer_failure(status).into());
                 }
             }
         }
@@ -338,6 +342,16 @@ pub(crate) async fn run_self_update( open_docs: bool, check_only: bool, skip_che
     }
 
     Ok(())
+}
+
+/// What an installer that did not succeed is reported as: its exit code, or that it had
+/// none because a signal ended it.
+#[cfg(unix)]
+fn installer_failure(status: std::process::ExitStatus) -> String {
+    match status.code() {
+        Some(code) => format!("The installer script ended with exit code {code}; its own output above says why. The satz that was installed is still in place."),
+        None => format!("The installer script was ended before it finished ({status}). The satz that was installed is still in place."),
+    }
 }
 
 /// Open a URL in the default browser (never an editor).
@@ -402,6 +416,38 @@ mod checksum_tests {
             hex::encode(Sha256::digest(b"")),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+}
+
+#[cfg(test)]
+mod frequency_tests {
+    use super::*;
+
+    fn settings(frequency: UpdateFrequency, last: Option<u64>) -> GlobalSettings {
+        GlobalSettings { self_update_frequency: frequency, last_update_check: last, ..GlobalSettings::default() }
+    }
+
+    #[test]
+    fn the_frequency_decides_whether_a_run_checks() {
+        let now = 1_700_000_000;
+        assert!(!check_is_due(&settings(UpdateFrequency::Never, None), now));
+        assert!(check_is_due(&settings(UpdateFrequency::Always, Some(now)), now));
+        assert!(check_is_due(&settings(UpdateFrequency::Daily, None), now), "no check yet");
+        assert!(!check_is_due(&settings(UpdateFrequency::Daily, Some(now - 86399)), now));
+        assert!(check_is_due(&settings(UpdateFrequency::Daily, Some(now - 86400)), now));
+        assert!(!check_is_due(&settings(UpdateFrequency::Daily, Some(now + 60)), now), "a check stamped ahead of the clock");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod installer_failure_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_installer_is_reported_with_its_exit_code() {
+        let status = std::process::Command::new("/bin/sh").args(["-c", "exit 7"]).status().unwrap();
+        let msg = installer_failure(status);
+        assert!(msg.contains("exit code 7"), "{msg}");
     }
 }
 

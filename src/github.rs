@@ -44,34 +44,43 @@ pub(crate) fn client(user_agent: &str) -> Result<reqwest::Client, BoxErr> {
 /// merely encouraging. Deliberately NOT applied to blob downloads: those go to
 /// raw.githubusercontent.com, a different host that neither needs the token for
 /// a public repo nor counts against the API quota.
-pub(crate) fn api_get(http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+pub(crate) fn api_get(http: &reqwest::Client, url: &str) -> Result<reqwest::RequestBuilder, String> {
     let req = http.get(url);
     match token() {
         Some(t) => bearer(req, &t),
-        None => req,
+        None => Ok(req),
     }
 }
 
-/// The token as a sensitive `Authorization` header. A token with bytes a header cannot
-/// carry is not worth failing the whole command over — the request goes without it,
-/// and the refusal it meets says what to do.
-fn bearer(req: reqwest::RequestBuilder, token: &str) -> reqwest::RequestBuilder {
-    match HeaderValue::from_str(&format!("Bearer {token}")) {
+/// A token and where it was read: the name an error about it says.
+struct Token {
+    value: String,
+    from: &'static str,
+}
+
+/// The token as a sensitive `Authorization` header. A token a header cannot carry is
+/// refused naming where it came from: a request sent without it would be answered as an
+/// anonymous one, with a rate limit or a "not found" that says nothing about the token.
+fn bearer(req: reqwest::RequestBuilder, token: &Token) -> Result<reqwest::RequestBuilder, String> {
+    match HeaderValue::from_str(&format!("Bearer {}", token.value)) {
         Ok(mut v) => {
             v.set_sensitive(true);
-            req.header(AUTHORIZATION, v)
+            Ok(req.header(AUTHORIZATION, v))
         }
-        Err(_) => req,
+        Err(_) => Err(format!(
+            "{} holds a character an HTTP header cannot carry (a line break or another control character), so GitHub is not asked: set it to the token alone, or unset it",
+            token.from
+        )),
     }
 }
 
-fn token() -> Option<String> {
+fn token() -> Option<Token> {
     let t = std::env::var("GITHUB_TOKEN").ok()?;
     let t = t.trim();
     if t.is_empty() {
         None
     } else {
-        Some(t.to_string())
+        Some(Token { value: t.to_string(), from: "GITHUB_TOKEN" })
     }
 }
 
@@ -185,7 +194,7 @@ impl Repo {
         Repo { name: name.to_string(), git_ref: git_ref.map(str::to_string), signed_in: true }
     }
 
-    fn token(&self) -> Option<&'static str> {
+    fn token(&self) -> Option<&'static Token> {
         if self.signed_in {
             machine_token()
         } else {
@@ -195,7 +204,7 @@ impl Repo {
 
     /// An API request: with this machine's sign-in for a repository config.toml names,
     /// otherwise as [`api_get`] sends it.
-    fn api(&self, http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+    fn api(&self, http: &reqwest::Client, url: &str) -> Result<reqwest::RequestBuilder, String> {
         match self.token() {
             Some(t) => bearer(http.get(url), t),
             None => api_get(http, url),
@@ -230,7 +239,7 @@ impl Repo {
         let at = self.git_ref.as_deref().unwrap_or("HEAD");
         let what = format!("Failed to read github.com/{} at {at}", self.name);
         let url = format!("{API_URL}/{}/commits/{at}", self.name);
-        let resp = self.api(http, &url).header(ACCEPT, "application/vnd.github.sha").send().await.map_err(|e| format!("{what}: {e}"))?;
+        let resp = self.api(http, &url)?.header(ACCEPT, "application/vnd.github.sha").send().await.map_err(|e| format!("{what}: {e}"))?;
         if !resp.status().is_success() {
             return Err(self.refusal(&what, resp.status(), resp.headers(), hint));
         }
@@ -270,7 +279,7 @@ impl Repo {
 
     async fn tree(&self, http: &reqwest::Client, sha: &str, recursive: bool, what: &str, hint: &str) -> Result<TreeResponse, String> {
         let url = format!("{API_URL}/{}/git/trees/{sha}{}", self.name, if recursive { "?recursive=1" } else { "" });
-        let resp = self.api(http, &url).send().await.map_err(|e| format!("{what}: {e}"))?;
+        let resp = self.api(http, &url)?.send().await.map_err(|e| format!("{what}: {e}"))?;
         if !resp.status().is_success() {
             return Err(self.refusal(what, resp.status(), resp.headers(), hint));
         }
@@ -283,7 +292,7 @@ impl Repo {
     pub(crate) async fn file(&self, http: &reqwest::Client, commit: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
         let what = format!("Failed to read {path} from github.com/{}", self.name);
         let req = match self.token() {
-            Some(t) => bearer(http.get(format!("{API_URL}/{}/contents/{path}?ref={commit}", self.name)), t).header(ACCEPT, "application/vnd.github.raw"),
+            Some(t) => bearer(http.get(format!("{API_URL}/{}/contents/{path}?ref={commit}", self.name)), t)?.header(ACCEPT, "application/vnd.github.raw"),
             None => http.get(format!("https://raw.githubusercontent.com/{}/{commit}/{path}", self.name)),
         };
         let resp = req.send().await.map_err(|e| format!("{what}: {e}"))?;
@@ -299,8 +308,8 @@ impl Repo {
 
 /// The GitHub sign-in of this machine: what `gh auth token` prints, else `GITHUB_TOKEN`.
 /// Asked once per process and never written anywhere.
-fn machine_token() -> Option<&'static str> {
-    static TOKEN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+fn machine_token() -> Option<&'static Token> {
+    static TOKEN: std::sync::OnceLock<Option<Token>> = std::sync::OnceLock::new();
     TOKEN
         .get_or_init(|| {
             let gh = std::process::Command::new("gh")
@@ -311,12 +320,12 @@ fn machine_token() -> Option<&'static str> {
             if let Ok(out) = gh {
                 let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if out.status.success() && !t.is_empty() {
-                    return Some(t);
+                    return Some(Token { value: t, from: "the token `gh auth token` prints" });
                 }
             }
             token()
         })
-        .as_deref()
+        .as_ref()
 }
 
 /// Download the `presets/` folder of `repo` into `dest`, the files under it at their
@@ -460,6 +469,22 @@ mod tests {
         assert!(msg.contains("(5000 requests/hour, authenticated)"), "{msg}");
         assert!(!msg.contains("set GITHUB_TOKEN"), "{msg}");
         assert!(msg.contains("Retry in ~1 minute"), "{msg}");
+    }
+
+    #[test]
+    fn a_token_a_header_cannot_carry_is_refused_by_the_name_of_its_variable() {
+        let http = reqwest::Client::new();
+        let url = "https://api.github.com/repos/acme/presets";
+        let broken = Token { value: "ghp_example\nX-Other: 1".to_string(), from: "GITHUB_TOKEN" };
+        let e = bearer(http.get(url), &broken).unwrap_err();
+        assert!(e.starts_with("GITHUB_TOKEN holds a character an HTTP header cannot carry"), "{e}");
+        assert!(!e.contains("ghp_example"), "the token is in the message: {e}");
+
+        let good = Token { value: "ghp_example".to_string(), from: "GITHUB_TOKEN" };
+        let req = bearer(http.get(url), &good).unwrap().build().unwrap();
+        let sent = req.headers().get(AUTHORIZATION).expect("the request carries the token");
+        assert_eq!(sent.as_bytes(), b"Bearer ghp_example");
+        assert!(sent.is_sensitive());
     }
 
     #[test]

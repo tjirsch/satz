@@ -203,7 +203,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
         if entry.file_type()?.is_dir() {
             copy_dir(&entry.path(), &target)?;
         } else {
-            std::fs::copy(entry.path(), &target).map_err(|e| std::io::Error::new(e.kind(), format!("failed to copy '{}': {}", entry.path().display(), e)))?;
+            fsx::copy_file(&entry.path(), &target)?;
         }
     }
     Ok(())
@@ -264,7 +264,7 @@ impl Changes {
         if path.exists() {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let kept = path.with_file_name(format!(".{}.satz-init-{}", name, std::process::id()));
-            std::fs::rename(path, &kept).map_err(|e| std::io::Error::new(e.kind(), format!("failed to move '{}' aside: {}", path.display(), e)))?;
+            fsx::rename(path, &kept)?;
             self.steps.push(Step::Replaced { path: path.to_path_buf(), kept });
         } else {
             if let Some(parent) = path.parent() {
@@ -307,7 +307,7 @@ impl Changes {
                     if path.exists() {
                         fsx::remove_dir_all(path)?;
                     }
-                    std::fs::rename(kept, path)?;
+                    fsx::rename(kept, path)?;
                     Ok(Some(format!("put back {}", path.display())))
                 })(),
                 Step::Rewrote { path, before } => fsx::write_verbatim(path, before).map(|_| Some(format!("restored {}", path.display()))),

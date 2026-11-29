@@ -2067,7 +2067,7 @@ is that pack's, with its `reason` shortened.
 | key | required | meaning |
 |---|---|---|
 | `reason` | yes | Why this is not a resource. Quoted back in every warning. |
-| `run` | yes | The script. Resolved relative to the directory of the file that **declares** it — so a pack that ships a script is self-contained — then against the include dirs, exactly as a `use` path is. Never interpolated. Its extension decides how it is launched: a `.py` runs through `uv run --script`, anything else is spawned as a program. |
+| `run` | yes | The script. Resolved relative to the directory of the file that **declares** it — so a pack that ships a script is self-contained — then against the include dirs, exactly as a `use` path is. In a `use`d file — a pack — it names a file in that file's own folder or below it: an absolute path, or one that `..` takes out of the folder, is refused. The estate file's own action takes both. Never interpolated. Its extension decides how it is launched: a `.py` runs through `uv run --script`, anything else is spawned as a program. |
 | `args` | no | Always passed. `{param}` interpolates; an unknown param is a hard error. |
 | `execute_args` | no | Appended **only** under `--execute`. This is where a script's `--apply` lives. |
 | `phase` | no | `before-apply` for a prerequisite, `after-apply` for a step that needs what the apply created. Default `after-apply`. It orders the run and selects with `--phase`; `satz apply` does not run actions — see below. |
@@ -3534,6 +3534,7 @@ Lists and blocks nest 256 levels deep in one file.
 | `action: the name: no interpolation allowed`, `action run: …`, `action reason: …` | The name, `run`, `reason` and `phase` are literal; only `args` and `execute_args` interpolate. |
 | `action "x": declared twice — a.satz:3 and b.satz:9` | Names are unique across the estate. |
 | `run = "x.sh" not found. Looked in: …` | Every place that was tried, in order: the declaring file's directory, then the include dirs. |
+| `run = "../x.sh" leaves the pack's folder`, `run = "/opt/x.sh" is an absolute path` | An action a `use`d file declares runs a file in that file's own folder or below it. The estate file's own action takes both forms. |
 | `… is not executable. chmod +x …` | satz does not set the bit; a script that arrived via `get-presets` becomes executable when someone runs the `chmod +x`. |
 | `… is a Python action, and satz runs one with uv, which is not on PATH` | Install uv. satz runs no other interpreter for a `.py` action. |
 

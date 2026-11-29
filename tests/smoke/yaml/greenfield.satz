@@ -1,6 +1,6 @@
 // A greenfield estate: directory + billing exist, the organization does not
 // yet. `customer_organization_id` has no value (`none`) — bootstrap must
-// explain --greenfield / init --from-live instead of a bare "missing organization id".
+// explain --greenfield / `satz init` instead of a bare "missing organization id".
 
 estate greenfield_fixture
 

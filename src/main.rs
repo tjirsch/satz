@@ -299,9 +299,6 @@ pub(crate) enum Commands {
         /// With `--from`: the estate's name. Without it the delegation's
         #[arg(long, requires = "from")]
         name: Option<String>,
-        /// Accepted and ignored: deriving from the signed-in person's access is what init does by default
-        #[arg(long, hide = true)]
-        from_live: bool,
         /// Rewrite the estate file this run writes — `<yaml_dir>/<customer-id>.satz`, or with
         /// `--from` `<yaml_dir>/<name>.satz` — when it exists, instead of merging the params
         /// named here into it (an organization's estate) or refusing (a workload estate). No
@@ -1537,7 +1534,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             iac_user,
             from,
             name,
-            from_live: _,
             force,
             interview,
         } => {
@@ -1604,11 +1600,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::ScanPlan { plan_json, output } => {
             let p_json = if plan_json.is_absolute() { plan_json } else { config_dir.join(plan_json) };
-            let mapping = crate::state_migration::scan_plan(&p_json)?;
-            let yaml = serde_yaml::to_string(&mapping)?;
+            let scan = crate::state_migration::scan_plan(&p_json)?;
+            let yaml = serde_yaml::to_string(&scan.mapping)?;
 
             let final_output = if output.is_absolute() { output } else { config_dir.join(output) };
             fsx::write(&final_output, yaml)?;
+            print!("{}", scan.report());
             println!("Mapping generated: {}", final_output.display());
             Ok(())
         }
@@ -6102,8 +6099,9 @@ fn run_completion(shell_str: &str, install: bool) -> Result<(), Box<dyn std::err
         if let Some(parent) = path.parent() {
             fsx::create_dir_all(parent)?;
         }
-        let mut file = fsx::create_file(&path)?;
-        generate(shell, &mut cmd, bin_name, &mut file);
+        let mut script = Vec::new();
+        generate(shell, &mut cmd, bin_name, &mut script);
+        fsx::write(&path, script)?;
         println!("Completion script installed to: {}", path.display());
         if let Some(msg) = post_install_msg {
             println!("{}", msg);
@@ -8996,6 +8994,12 @@ mod import_identity {
     }
 
     /// `--into` names the estate already, and the two answers could differ.
+    #[test]
+    fn init_takes_no_from_live() {
+        let Err(err) = Cli::try_parse_from(["satz", "init", "--from-live"]) else { panic!("init --from-live parses") };
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument, "{err}");
+    }
+
     #[test]
     fn naming_the_estate_twice_is_refused() {
         let args = ["satz", "import", "organizations/123456789012", "--into", "acme.satz", "--as", "bolt.satz"];

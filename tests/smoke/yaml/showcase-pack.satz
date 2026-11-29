@@ -53,7 +53,7 @@ claim "cis-gcp" "4.0" "5.2" contributes {
 // every transpile, and `--no-pack-actions` skips exactly these.
 action "pack-step" {
   reason = "a pack-declared step: enablement the provider has no resource for"
-  run    = "../scripts/showcase-action.sh"
+  run    = "showcase-pack-action.sh"
   args   = ["--pack", "{customer_shortname}"]
   phase  = "before-apply"
 }

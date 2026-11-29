@@ -144,15 +144,19 @@ fn default_auto_explode() -> Vec<String> {
 
 fn default_validation_level() -> String { "warn".to_string() }
 
-/// User-level settings for satz in ~/.config/satz/satz.toml. Created on first run with defaults.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// User-level settings for satz in ~/.config/satz/satz.toml. Created on first run with
+/// defaults. A key the struct does not name is refused, as in the estate's `config.toml`:
+/// a misspelled `self_update_frequency` would otherwise leave the default in place.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GlobalSettings {
-    /// When to check for updates: "never", "always", "daily". Default "always".
-    #[serde(default = "default_self_update_frequency")]
-    pub(crate) self_update_frequency: String,
-    /// Last time we ran an update check (unix timestamp string). Used for "daily" throttle.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) last_update_check: Option<String>,
+    /// When to check for updates. Default `always`.
+    #[serde(default)]
+    pub(crate) self_update_frequency: UpdateFrequency,
+    /// When the last update check ran, in seconds since the Unix epoch — in the file a
+    /// string of digits. Read by `daily`.
+    #[serde(default, with = "unix_seconds", skip_serializing_if = "Option::is_none")]
+    pub(crate) last_update_check: Option<u64>,
     /// What this operator has said "seen, move on" to on every estate they open:
     /// `[[silence]]` tables naming a whole `kind`, never a subject. Managed by
     /// `satz silence add --machine`.
@@ -162,18 +166,50 @@ pub(crate) struct GlobalSettings {
     pub(crate) silence: Vec<crate::silence::Rule>,
 }
 
-impl Default for GlobalSettings {
-    fn default() -> Self {
-        Self {
-            self_update_frequency: default_self_update_frequency(),
-            last_update_check: None,
-            silence: Vec::new(),
+/// `self_update_frequency`: when a normal run asks GitHub for a newer release.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum UpdateFrequency {
+    Never,
+    #[default]
+    Always,
+    /// At most once in 24 hours.
+    Daily,
+}
+
+impl<'de> Deserialize<'de> for UpdateFrequency {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let written = String::deserialize(d)?;
+        match written.as_str() {
+            "never" => Ok(Self::Never),
+            "always" => Ok(Self::Always),
+            "daily" => Ok(Self::Daily),
+            _ => Err(serde::de::Error::custom(format!(
+                "self_update_frequency = \"{written}\" is none of the values it takes: \"never\", \"always\", \"daily\""
+            ))),
         }
     }
 }
 
-fn default_self_update_frequency() -> String {
-    "always".to_string()
+/// `last_update_check` as the file holds it: seconds since the Unix epoch, as a string.
+mod unix_seconds {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(at: &Option<u64>, s: S) -> Result<S::Ok, S::Error> {
+        match at {
+            Some(seconds) => s.serialize_str(&seconds.to_string()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+        let written = String::deserialize(d)?;
+        written.parse().map(Some).map_err(|_| {
+            serde::de::Error::custom(format!(
+                "last_update_check = \"{written}\" is not a time: satz writes it, as seconds since the Unix epoch — remove the line"
+            ))
+        })
+    }
 }
 
 pub(crate) fn global_settings_path() -> Option<PathBuf> {
@@ -202,11 +238,7 @@ pub(crate) fn load_global_settings() -> Result<GlobalSettings, Box<dyn std::erro
     };
     if path.exists() {
         let content = fs::read_to_string(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
-        // a settings file that does not parse is not "defaults": the next
-        // save would overwrite what the user wrote
-        let settings: GlobalSettings = toml::from_str(&content).map_err(|e| -> Box<dyn std::error::Error> {
-            format!("{}: not valid TOML ({}) — fix the file or delete it to start from defaults", path.display(), e).into()
-        })?;
+        let settings = parse_global_settings(&path, &content)?;
         // A machine silences whole kinds. A subject is one estate's business, and a
         // row that names one here would hide that one thing at every customer.
         if let Some(r) = settings.silence.iter().find(|r| r.subject.is_some()) {
@@ -225,6 +257,14 @@ pub(crate) fn load_global_settings() -> Result<GlobalSettings, Box<dyn std::erro
     let defaults = GlobalSettings::default();
     save_global_settings(&defaults)?;
     Ok(defaults)
+}
+
+/// The settings file's text as settings. A file that does not parse, a key satz does not
+/// read and a value a key does not take are refused naming the file and the line: reading
+/// such a file as defaults would be a reset the next save writes back.
+fn parse_global_settings(path: &Path, content: &str) -> Result<GlobalSettings, String> {
+    toml::from_str(content)
+        .map_err(|e| format!("{}\nFix the file, or delete it and satz writes it anew with the defaults.", describe_toml_error(path, content, &e)))
 }
 
 pub(crate) fn save_global_settings(settings: &GlobalSettings) -> Result<(), Box<dyn std::error::Error>> {
@@ -392,6 +432,44 @@ mod config_error_tests {
                    [[silence]]\nkind = \"action\"\nreason = \"seen\"\n\
                    [[pack_source]]\nname = \"local\"\ndir = \"../packs\"\n[preset_library]\ngithub = \"acme/presets\"\nref = \"v1\"\n";
         toml::from_str::<super::ToolConfig>(all).expect("every documented key parses");
+    }
+
+    #[test]
+    fn the_settings_file_takes_its_three_keys_and_writes_them_back() {
+        let path = Path::new("/home/op/.config/satz/satz.toml");
+        let text = "self_update_frequency = \"daily\"\nlast_update_check = \"1700000000\"\n\n[[silence]]\nkind = \"action\"\nreason = \"seen\"\n";
+        let s = super::parse_global_settings(path, text).unwrap();
+        assert_eq!(s.self_update_frequency, super::UpdateFrequency::Daily);
+        assert_eq!(s.last_update_check, Some(1_700_000_000));
+        assert_eq!(toml::to_string_pretty(&s).unwrap(), text);
+        // an empty file is the defaults, and the defaults write the frequency alone
+        let d = super::parse_global_settings(path, "").unwrap();
+        assert_eq!(d.self_update_frequency, super::UpdateFrequency::Always);
+        assert_eq!(d.last_update_check, None);
+        assert_eq!(toml::to_string_pretty(&d).unwrap(), "self_update_frequency = \"always\"\n");
+    }
+
+    #[test]
+    fn the_settings_file_refuses_a_key_and_a_value_it_does_not_know() {
+        let path = Path::new("/home/op/.config/satz/satz.toml");
+        let refused = |text: &str| super::parse_global_settings(path, text).unwrap_err();
+
+        let key = refused("self_update_frequncy = \"never\"\n");
+        assert!(key.contains("satz.toml") && key.contains("unknown field `self_update_frequncy`"), "{key}");
+        assert!(key.contains("self_update_frequency") && key.contains("last_update_check") && key.contains("silence"), "the keys there are: {key}");
+
+        for value in ["Never", "weekly", ""] {
+            let msg = refused(&format!("self_update_frequency = \"{value}\"\n"));
+            assert!(msg.contains("satz.toml"), "{msg}");
+            assert!(msg.contains(&format!("self_update_frequency = \"{value}\"")), "{msg}");
+            assert!(msg.contains("\"never\", \"always\", \"daily\""), "the values it takes: {msg}");
+        }
+
+        for stamp in ["yesterday", "-5", "17e8", ""] {
+            let msg = refused(&format!("self_update_frequency = \"daily\"\nlast_update_check = \"{stamp}\"\n"));
+            assert!(msg.contains("satz.toml") && msg.contains(&format!("last_update_check = \"{stamp}\"")), "{msg}");
+            assert!(msg.contains("line 2"), "{msg}");
+        }
     }
 
     #[test]

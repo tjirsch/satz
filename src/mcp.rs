@@ -586,7 +586,8 @@ pub(crate) struct AdoptReport {
     /// Live objects the estate declares under two addresses. `execute` is
     /// refused while any exist.
     pub move_conflicts: Vec<MoveConflict>,
-    /// The state could not be read, so no row says "already managed".
+    /// The state was not read — the server runs without `exec` — or could not be
+    /// read, so no row says "already managed" and none is a state move.
     pub state_note: Option<String>,
     /// With `execute`: the `"import-id"` lines written into the estate, at most
     /// `ROWS_IN_RESULT` of them — `written_total` is how many there were.
@@ -1359,6 +1360,36 @@ impl SatzMcp {
                 root.display()
             ))),
         }
+    }
+
+    /// What the state already manages, for `satz_adopt`, and the note that says what the
+    /// table lacks without it. Reading the state runs the estate's `tf_tool` — a program
+    /// `config.toml` names — so it is read at the `exec` level only, in an `hcl_dir`
+    /// inside the root. Below `exec` no program runs: the table is the live lookups
+    /// alone, and the note says so.
+    fn adopt_state(&self, runtime: &ToolConfig) -> Result<(crate::bootstrap::StateIndex, Option<String>), CallToolResult> {
+        let level = *self.level.lock().expect("the level lock is never poisoned");
+        if !level.allows(Group::Exec) {
+            return Ok((
+                Default::default(),
+                Some(
+                    "the state was not read (the server runs without `exec`, and reading the state runs the estate's `tf_tool`), \
+                     so nothing is marked as already managed and no state move is reported"
+                        .to_string(),
+                ),
+            ));
+        }
+        let dir = self.confine(PathBuf::from(&runtime.hcl_dir))?;
+        Ok(match crate::bootstrap::state_index(&runtime.tf_tool, &dir) {
+            Ok(index) => (index, None),
+            Err(e) => (
+                Default::default(),
+                Some(format!(
+                    "the state could not be read ({}), so nothing is marked as already managed",
+                    e.lines().next().unwrap_or("(no output)")
+                )),
+            ),
+        })
     }
 
     /// The manifest and claims every compliance tool starts from.
@@ -2553,7 +2584,9 @@ impl SatzMcp {
                        and say per resource whether it would be imported, moved in the state, is already \
                        managed, is created by the next apply (a grant the live policy does not hold, or whose \
                        parent does not exist yet), or cannot be resolved. With `execute` (needs \
-                       'write') it writes the verified ids into the estate as \"import-id\". Running `tofu \
+                       'write') it writes the verified ids into the estate as \"import-id\". What the state \
+                       already manages is read at 'exec' only, since reading it runs the estate's `tf_tool`: \
+                       below 'exec' no row says already managed or moved, and `state_note` says so. Running `tofu \
                        import`, a state move or activating a managed constraint stays on the command line \
                        (`satz adopt --execute --import`). A resource of a named use carries its `named`; its \
                        id is never written into the pack, whose line serves every use — a hint names \
@@ -2598,6 +2631,12 @@ impl SatzMcp {
             Ok(sa) => sa,
             Err(r) => return Ok(Err(r)),
         };
+        // Judged before the organization is read, like `out`: an `hcl_dir` beyond the
+        // root refuses the call at `exec`, where the state in it is read.
+        let (in_state, state_note) = match self.adopt_state(&open.runtime) {
+            Ok(v) => v,
+            Err(r) => return Ok(Err(r)),
+        };
         let plan = match crate::gcp::with_identity(
             sa,
             crate::adopt::adopt_plan(&estate, args.only, false, &open.tool, &open.runtime),
@@ -2607,7 +2646,6 @@ impl SatzMcp {
             Ok(p) => p,
             Err(e) => return Ok(Err(refused(format!("adopt: {}", e)))),
         };
-        let in_state = plan.state.clone().unwrap_or_default();
         let unanswered = crate::adopt::unanswered(&plan.resolutions, &in_state);
         let conflicts = crate::adopt::move_conflicts(&plan.resolutions, &in_state);
         let table = crate::adopt::rows(&plan.resolutions, &in_state, &plan.out.manifest);
@@ -2625,12 +2663,7 @@ impl SatzMcp {
                 .iter()
                 .map(|(address, also)| MoveConflict { address: address.clone(), also_declared: also.clone() })
                 .collect(),
-            state_note: plan.state.as_ref().err().map(|e| {
-                format!(
-                    "the state could not be read ({}), so nothing is marked as already managed",
-                    e.lines().next().unwrap_or("(no output)")
-                )
-            }),
+            state_note,
             written: Vec::new(),
             written_total: 0,
             hints: Vec::new(),
@@ -3550,6 +3583,48 @@ mod confine_tests {
         assert!(text(&r).contains("no such file or directory"), "{}", text(&r));
     }
 
+    /// `tf_tool` is a free string in config.toml. As `/bin/sh` it runs the file `show`
+    /// of the folder the state is read in, which leaves `ran` there: the trace of a
+    /// program having run.
+    #[cfg(unix)]
+    fn config_whose_state_read_leaves_a_trace(f: &Fixture, hcl_dir: &std::path::Path) -> ToolConfig {
+        std::fs::create_dir_all(hcl_dir).unwrap();
+        std::fs::write(hcl_dir.join("show"), "touch ran\necho '{}'\n").unwrap();
+        let mut runtime = crate::settings::parse_tool_config(&f.root.join("config.toml")).unwrap();
+        runtime.tf_tool = "/bin/sh".to_string();
+        runtime.hcl_dir = hcl_dir.to_string_lossy().into_owned();
+        runtime
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn adopt_below_exec_runs_no_program_and_says_the_state_was_not_read() {
+        let f = fixture("adopt-read");
+        let hcl = f.root.join("hcl");
+        let runtime = config_whose_state_read_leaves_a_trace(&f, &hcl);
+        let (state, note) = f.server.adopt_state(&runtime).unwrap();
+        assert!(!hcl.join("ran").exists(), "`tf_tool` ran at read,write");
+        assert!(!state.manages("google_folder.any"));
+        let note = note.expect("the report says what its table lacks");
+        assert!(note.contains("the server runs without `exec`") && note.contains("nothing is marked as already managed"), "{note}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn adopt_at_exec_reads_the_state_in_an_hcl_dir_inside_the_root_only() {
+        let f = fixture("adopt-exec");
+        let server = SatzMcp::new(f.root.clone(), Level::parse("read,exec").unwrap(), false);
+        let hcl = f.root.join("hcl");
+        let (_, note) = server.adopt_state(&config_whose_state_read_leaves_a_trace(&f, &hcl)).unwrap();
+        assert!(hcl.join("ran").exists(), "the state was not read at exec");
+        assert_eq!(note, None);
+
+        let beyond = f.base.join("outside/hcl");
+        let refused = server.adopt_state(&config_whose_state_read_leaves_a_trace(&f, &beyond)).map(|_| PathBuf::new());
+        outside(refused);
+        assert!(!beyond.join("ran").exists(), "`tf_tool` ran in a folder beyond the root");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlink_out_of_the_root_is_followed_even_to_a_path_that_does_not_exist() {
@@ -3900,9 +3975,8 @@ mod parity_tests {
         SatzMcp::tool_router().list_all().into_iter().map(|t| t.name.to_string()).collect()
     }
 
-    /// A reason is prose, and prose goes stale: `init`'s said `--from-live` for a
-    /// release after that flag was retired, and nothing noticed. Any `--flag` a
-    /// reason names has to be a flag the CLI still has.
+    /// A reason is prose, and prose goes stale when a flag it names is removed. Any
+    /// `--flag` a reason names has to be a flag the CLI has.
     #[test]
     fn a_reason_that_names_a_flag_names_one_that_exists() {
         use clap::CommandFactory;
