@@ -297,12 +297,31 @@ pub(crate) fn questions_report(
 /// The gate. An estate may be transpiled and revised in as many passes as it
 /// takes; it may not touch an organization while a question is open. Names the
 /// open ones — the ones that need a typed value first — and both ways to answer.
+/// The param that holds the organization's id, which `bootstrap --greenfield` fills.
+pub(crate) const ORGANIZATION_ID: &str = "customer_organization_id";
+
+/// What a refused bootstrap adds when the organization's id is among the open questions.
+pub(crate) const GREENFIELD_LEAVES_IT_OPEN: &str = "A tenant whose organization does not exist yet leaves `customer_organization_id` open and runs \
+    `satz bootstrap <estate> --greenfield`: the first project creates the organization, and the run writes its id into the estate.";
+
 pub(crate) fn require_complete(input: &Path, runtime: &ToolConfig, action: &str) -> Result<(), String> {
+    require_complete_but(input, runtime, action, &[])
+}
+
+/// [`require_complete`] for an action that answers some questions itself: the ones in
+/// `left_open` may stand unanswered, every other must be answered. `bootstrap
+/// --greenfield` leaves the organization's id open — the organization does not exist
+/// until its first project does, and the run writes the id into the estate once it does.
+pub(crate) fn require_complete_but(input: &Path, runtime: &ToolConfig, action: &str, left_open: &[&str]) -> Result<(), String> {
     let r = questions_report(input, runtime).map_err(|e| e.to_string())?;
     if r.summary.complete {
         return Ok(());
     }
-    let mut open: Vec<&QuestionRow> = r.questions.iter().filter(|q| q.state == "unanswered").collect();
+    let mut open: Vec<&QuestionRow> =
+        r.questions.iter().filter(|q| q.state == "unanswered" && !left_open.contains(&q.subject.as_str())).collect();
+    if open.is_empty() {
+        return Ok(());
+    }
     open.sort_by_key(|q| !q.blocking);
     let names: Vec<String> = open
         .iter()

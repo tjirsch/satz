@@ -1291,6 +1291,22 @@ question paid { prompt = "Switch the paid service on?" why = "It is billed per h
         assert!(gate.contains("bootstrap refused") && gate.contains("shortname (needs a value)"), "{}", gate);
     }
 
+    /// An action that answers a question itself leaves that one open and holds the rest:
+    /// what `bootstrap --greenfield` does with the organization's id.
+    #[test]
+    fn a_question_the_action_answers_itself_may_stand_open_and_no_other() {
+        let (estate, cfg) = fixture("left-open");
+        let all = crate::questions::require_complete(&estate, &cfg, "bootstrap").unwrap_err();
+        assert!(all.contains("shortname (needs a value)"), "{all}");
+        let but = crate::questions::require_complete_but(&estate, &cfg, "bootstrap", &["shortname"]).unwrap_err();
+        assert!(but.contains("bootstrap refused") && !but.contains("shortname (needs a value)"), "{but}");
+        // every open question named: nothing is left to refuse on
+        let report = crate::questions::questions_report(&estate, &cfg).unwrap();
+        let open: Vec<&str> = report.questions.iter().filter(|q| q.state == "unanswered").map(|q| q.subject.as_str()).collect();
+        assert!(open.len() > 1, "{open:?}");
+        assert!(crate::questions::require_complete_but(&estate, &cfg, "bootstrap", &open).is_ok());
+    }
+
     /// An estate `init` wrote without `--interview`: the core line commented out, the
     /// library beside it. One question in the pack stands for the bootstrap ones.
     fn init_written(name: &str, with_library: bool) -> (PathBuf, ToolConfig) {
