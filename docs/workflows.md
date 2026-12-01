@@ -310,7 +310,9 @@ yet, and uses the second trigger:
    `billingAccounts.list` → the single open account; explicit flags always win,
    nothing is guessed). With no organization visible, the estate is written with an
    empty `customer_organization_id`.
-2. `satz bootstrap <estate> --greenfield` — creates the infrastructure project WITHOUT a
+2. `satz bootstrap <estate> --greenfield` — leaves the question of the organization's id
+   open, the one question a bootstrap does not need answered then (every other is
+   answered first), creates the infrastructure project WITHOUT a
    parent (the trigger), polls `organizations:search` until the new organization
    appears (matched by its `directoryCustomerId`, never "the first organization"), moves the
    project under it, writes the id back into the estate, and continues with the

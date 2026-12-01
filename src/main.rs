@@ -1763,10 +1763,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let config_path = estate_path(estate, &runtime_config);
             // The quality gate: an estate may not touch an organization while a
             // question is open. A dry run is how you look, so it warns instead.
-            match crate::questions::require_complete(&config_path, &runtime_config, "bootstrap") {
+            // `--greenfield` is for a tenant whose organization does not exist yet: its
+            // first project creates it, and the run writes the id into the estate, so that
+            // one question stands open here and every other must be answered.
+            let left_open: &[&str] = if greenfield { &[crate::questions::ORGANIZATION_ID] } else { &[] };
+            match crate::questions::require_complete_but(&config_path, &runtime_config, "bootstrap", left_open) {
                 Ok(()) => {}
-                Err(e) if dry_run => eprintln!("warning: {}", e),
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    // the organization's id among the open ones: say the way that leaves it open
+                    let without_it =
+                        crate::questions::require_complete_but(&config_path, &runtime_config, "bootstrap", &[crate::questions::ORGANIZATION_ID]);
+                    let organization_open = !greenfield && without_it.err().as_ref() != Some(&e);
+                    let e = if organization_open { format!("{} {}", e, crate::questions::GREENFIELD_LEAVES_IT_OPEN) } else { e };
+                    if dry_run {
+                        eprintln!("warning: {}", e);
+                    } else {
+                        return Err(e.into());
+                    }
+                }
             }
             // The same shape for the other prerequisite: what bootstrap enables
             // before `tofu` runs is what the estate declares, so an estate whose
