@@ -529,6 +529,7 @@ impl ApiError {
         let (status, grpc_status) = match code {
             6 => (409, Some("ALREADY_EXISTS".to_string())),
             7 => (403, Some("PERMISSION_DENIED".to_string())),
+            9 => (400, Some("FAILED_PRECONDITION".to_string())),
             _ => (0, None),
         };
         let reason = err

@@ -324,9 +324,13 @@ yet, and uses the second trigger:
    project, writes the id and goes on. If the organization never appears, the timeout
    names the console sign-in, and the project stays for the next run.
 
-   A super admin holds the new organization's IAM rights without a role bound to them;
-   satz reads and writes an organization's IAM policy through Resource Manager v1, which
-   honors those rights, so the prerequisites check can grant the roles the bootstrap needs.
+   A super admin holds the new organization's IAM rights without a role bound to them.
+   The console's organization setup binds `roles/resourcemanager.organizationAdmin` to the
+   admin explicitly, and the greenfield run does the same right after the organization
+   appears; satz reads and writes an organization's IAM policy through Resource Manager v1,
+   which honors the implicit rights that grant relies on. A bootstrap that fails with
+   `FAILED_PRECONDITION` names the terms of service: the admin signs in to the console once,
+   accepts them, and runs it again.
    A sign-in with no quota project is told the command that names the infrastructure
    project as one.
 
