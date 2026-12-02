@@ -1828,7 +1828,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.validation.clone(),
                 cli.verbose,
             )
-            .await?;
+            .await
+            .map_err(|e| crate::bootstrap::with_terms_hint(e.to_string()))?;
             Ok(())
         }
         Commands::ExportOrganizationalPolicies { estate, customer_organization_id, output } => {

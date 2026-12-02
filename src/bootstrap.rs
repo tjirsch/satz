@@ -195,6 +195,7 @@ async fn resolve_greenfield_parent(
     config_file: &Path,
     project_id: &str,
     customer_id: Option<&str>,
+    principal: Option<&str>,
     dry_run: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     println!("--- Greenfield: no organization in the estate ---");
@@ -248,6 +249,7 @@ async fn resolve_greenfield_parent(
             return Ok(org);
         }
         record_organization(config_file, &org)?;
+        grant_first_admin(client, token, &org, principal).await?;
         place_under(client, token, project_id, &org).await?;
         return Ok(org);
     }
@@ -255,7 +257,8 @@ async fn resolve_greenfield_parent(
         println!(
             "would create project {} WITHOUT a parent (the documented trigger for organization \
              auto-provisioning), poll organizations:search for directoryCustomerId {}, write the \
-             organization's id into {} as soon as it appears, and place the project under it",
+             organization's id into {} as soon as it appears, bind roles/resourcemanager.organizationAdmin \
+             to the signed-in admin there, and place the project under it",
             project_id,
             customer_id,
             config_file.display()
@@ -304,6 +307,7 @@ async fn resolve_greenfield_parent(
     // the id goes into the estate first: whatever fails after it, the estate names its
     // organization, and the next run starts from there
     record_organization(config_file, &org)?;
+    grant_first_admin(client, token, &org, principal).await?;
     place_under(client, token, project_id, &org).await?;
     Ok(org)
 }
@@ -311,8 +315,61 @@ async fn resolve_greenfield_parent(
 /// What a greenfield run needs before its first project: printed by the dry run and named
 /// when the organization does not appear.
 const TERMS_FIRST: &str = "Before the run: the tenant's admin signs in to the Google Cloud console once \
-     and accepts the terms of service — a user who has not is refused by the APIs, and for a \
-     new user that sign-in is what creates the organization.";
+     and accepts the terms of service — a user who has not is refused by the APIs with \
+     FAILED_PRECONDITION, and for a new user that sign-in is what creates the organization.";
+
+/// A bootstrap that failed on a precondition: the error, and — since the one precondition
+/// a first run meets is the terms of service nobody accepted — what to do about it.
+pub(crate) fn with_terms_hint(error: String) -> String {
+    if error.contains("FAILED_PRECONDITION") {
+        format!(
+            "{error}\n\nA FAILED_PRECONDITION on a first bootstrap is most often the Google Cloud terms of \
+             service: the signed-in admin signs in to the console (https://console.cloud.google.com) \
+             once, accepts them, and runs the bootstrap again."
+        )
+    } else {
+        error
+    }
+}
+
+/// The tenant's first admin holds the new organization's IAM rights as a super admin,
+/// with no role bound — the console's organization setup binds
+/// `roles/resourcemanager.organizationAdmin` explicitly, and so does a greenfield run, so
+/// the rest of the bootstrap works on a role and not on the implicit right alone.
+const FIRST_ADMIN_ROLE: &str = "roles/resourcemanager.organizationAdmin";
+
+async fn grant_first_admin(client: &reqwest::Client, token: &str, org: &str, principal: Option<&str>) -> Result<(), String> {
+    let Some(principal) = principal else {
+        println!(
+            "note: the signed-in identity is not known, so {} is not bound on {} — bind it to the \
+             admin with `gcloud organizations add-iam-policy-binding {} --member=user:<admin> --role={}`",
+            FIRST_ADMIN_ROLE,
+            org,
+            org.trim_start_matches("organizations/"),
+            FIRST_ADMIN_ROLE
+        );
+        return Ok(());
+    };
+    let member = format!("user:{}", principal);
+    for attempt in 1..=3 {
+        let mut policy = crate::gcp::resourcemanager::get_iam_policy(client, token, org)
+            .await
+            .map_err(|e| format!("could not read the IAM policy of {}: {}", org, e))?;
+        if !crate::gcp::add_binding(&mut policy, FIRST_ADMIN_ROLE, &member) {
+            println!("{} holds {} on {} already", member, FIRST_ADMIN_ROLE, org);
+            return Ok(());
+        }
+        match crate::gcp::resourcemanager::set_iam_policy(client, token, org, &policy).await {
+            Ok(()) => {
+                println!("Bound {} to {} on {}, as the console's organization setup does", FIRST_ADMIN_ROLE, member, org);
+                return Ok(());
+            }
+            Err(e) if e.class() == crate::gcp::ErrorClass::Conflict && attempt < 3 => continue,
+            Err(e) => return Err(format!("could not bind {} to {} on {}: {}", FIRST_ADMIN_ROLE, member, org, e)),
+        }
+    }
+    Err(format!("could not bind {} on {}: the policy kept changing", FIRST_ADMIN_ROLE, org))
+}
 
 /// The organization whose directoryCustomerId is `customer_id`, among those listed.
 fn organization_of_customer(orgs: &[serde_json::Value], customer_id: &str) -> Option<String> {
@@ -696,6 +753,7 @@ pub async fn bootstrap(
     println!("Bucket:          {}", bucket_name.as_deref().unwrap_or("(not set)"));
     println!("Service Account: {}", sa_email.as_deref().unwrap_or("(the estate declares no svc_iac_account)"));
     println!("----------------------");
+    println!("{}", TERMS_FIRST);
 
     // The gate, before a sign-in is asked for: an empty or malformed param
     // used to reach Google inside a URL and come back as an HTML 404, and a
@@ -803,7 +861,8 @@ pub async fn bootstrap(
         // create below brings into being; the billing half does not, so it runs
         // before anything exists.
         crate::preflight::billing(&client, &token, &bid).await?;
-        resolve_greenfield_parent(&client, &token, &config_file, &project_id, customer_id.as_deref(), dry_run).await?
+        let principal = resolved_identity.as_ref().map(|(email, _)| email.as_str());
+        resolve_greenfield_parent(&client, &token, &config_file, &project_id, customer_id.as_deref(), principal, dry_run).await?
     } else {
         parent
     };
@@ -1204,6 +1263,14 @@ mod tests {
     fn a_sign_in_without_a_quota_project_is_told_the_command_with_the_infrastructure_project() {
         let note = no_quota_project("acme-infra-001");
         assert!(note.contains("gcloud auth application-default set-quota-project acme-infra-001"), "{note}");
+    }
+
+    #[test]
+    fn a_failed_precondition_names_the_terms_of_service_and_nothing_else_does() {
+        let e = with_terms_hint("could not create acme-infra-001: 400 Bad Request [FAILED_PRECONDITION]: …".to_string());
+        assert!(e.contains("accepts them, and runs the bootstrap again"), "{e}");
+        let other = "could not create acme-infra-001: 403 Forbidden [PERMISSION_DENIED]: …".to_string();
+        assert_eq!(with_terms_hint(other.clone()), other);
     }
 
     // --- greenfield write-back ---------------------------------------------
