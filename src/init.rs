@@ -228,7 +228,9 @@ pub(crate) struct Changes {
 
 impl Changes {
     /// Create `dir` and its missing parents, recording the topmost one created.
-    fn mkdirs(&mut self, dir: &Path) -> std::io::Result<()> {
+    /// Create `dir` and the parents it lacks; whether it was not there before.
+    fn mkdirs(&mut self, dir: &Path) -> std::io::Result<bool> {
+        let existed = dir.is_dir();
         let mut top = None;
         for a in dir.ancestors() {
             if a.as_os_str().is_empty() || a.exists() {
@@ -240,7 +242,7 @@ impl Changes {
         if let Some(t) = top {
             self.steps.push(Step::Created(t));
         }
-        Ok(())
+        Ok(!existed)
     }
 
     /// Write the file `path` with `write`: recorded before it is written, so a write that
@@ -410,8 +412,9 @@ pub(crate) async fn run(args: Args, ctx: &Ctx<'_>) -> Result<(), BoxErr> {
     let mut changes = Changes::default();
     let written: Result<(), BoxErr> = async {
         for d in [&rc.yaml_dir, &rc.hcl_dir, &rc.schema_dir] {
-            changes.mkdirs(Path::new(d))?;
-            println!("Created directory: {}", d);
+            if changes.mkdirs(Path::new(d))? {
+                println!("Created directory: {}", d);
+            }
         }
         if let Some(text) = &config_text {
             changes.file(ctx.config_file_path, |p| fsx::write(p, text))?;
@@ -509,7 +512,7 @@ async fn org_estate(stated: crate::init_params::Stated, rc: &ToolConfig, force: 
     // readable by the person already signed in. Stated wins, derived fills the rest and
     // says where it came from, and what nothing can answer stays EMPTY — never a
     // placeholder.
-    let (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user) = {
+    let (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user, derivations) = {
         let need_org = customer_organization_id.is_none() || customer_id.is_none();
         let need_billing = billing_account_infra.is_none();
         match crate::gcp::identity::live_defaults(need_org, need_billing, None, None).await {
@@ -535,8 +538,7 @@ async fn org_estate(stated: crate::init_params::Stated, rc: &ToolConfig, force: 
                 // nothing on the platform names the customer: it is reported as unanswered
                 // rather than guessed at
                 let customer_shortname = note.fill("customer_shortname", customer_shortname, None, "");
-                note.report();
-                (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user)
+                (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user, Some(note))
             }
             Err(why) => {
                 eprintln!("init: nothing could be derived from the sign-in — {}", why);
@@ -544,7 +546,7 @@ async fn org_estate(stated: crate::init_params::Stated, rc: &ToolConfig, force: 
                     "      what you did not pass is written `none`; `satz bootstrap` names each one, and \
                      `satz init` merges them in later."
                 );
-                (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user)
+                (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user, None)
             }
         }
     };
@@ -552,11 +554,16 @@ async fn org_estate(stated: crate::init_params::Stated, rc: &ToolConfig, force: 
     valid_customer_id(&c_id)?;
     let path = PathBuf::from(&rc.yaml_dir).join(format!("{}.satz", c_id));
     if path.exists() && !force {
+        // a merge writes what was typed and nothing derived, so what was derived is not
+        // reported: the merge's own lines say what changed in the estate
         let before = fsx::read_to_string(&path)?;
         let (merged, log) = crate::init_params::merge(&before, &stated)?;
         return Ok(Some((c_id, OrgEstate::Merge { path, before, merged, log })));
     }
 
+    if let Some(note) = &derivations {
+        note.report();
+    }
     let domain = customer_domain.unwrap_or_default();
     // an admin nobody named is written `none`: `first.admin` looked like an answer and was not one
     let resolved_iac_user = iac_user.unwrap_or_default();

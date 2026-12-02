@@ -11,6 +11,18 @@ use super::ApiError;
 
 const BASE: &str = "https://cloudresourcemanager.googleapis.com/v3";
 
+/// Resource Manager v1. An organization's IAM policy is read and written here: a super
+/// admin of the directory holds the organization's IAM rights implicitly, with no role
+/// bound on a new organization, and v1 honors those rights where v3 answers 403 —
+/// `gcloud organizations add-iam-policy-binding` goes through v1 for the same reason.
+const BASE_V1: &str = "https://cloudresourcemanager.googleapis.com/v1";
+
+/// Where `resource`'s IAM policy is read and written: v1 for an organization, v3 for
+/// a folder and a project.
+fn iam_policy_base(resource: &str) -> &'static str {
+    if resource.starts_with("organizations/") { BASE_V1 } else { BASE }
+}
+
 /// Every folder directly under `parent` (`organizations/<id>` or
 /// `folders/<id>`), across all pages.
 pub(crate) async fn list_folders(
@@ -119,6 +131,29 @@ pub(crate) async fn get_project_number(
     }
     let project: serde_json::Value = res.json().await.map_err(ApiError::transport)?;
     Ok(project.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
+}
+
+/// `projects.get`: the project's `parent` (`organizations/<n>`, `folders/<n>`), the
+/// empty string for a project with no parent, or `None` when it does not exist (404).
+pub(crate) async fn project_parent(
+    client: &reqwest::Client,
+    token: &str,
+    project_id: &str,
+) -> Result<Option<String>, ApiError> {
+    let res = client
+        .get(format!("{}/projects/{}", BASE, project_id))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(ApiError::transport)?;
+    if res.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        return Err(super::api_error(res).await);
+    }
+    let project: serde_json::Value = res.json().await.map_err(ApiError::transport)?;
+    Ok(Some(project.get("parent").and_then(|v| v.as_str()).unwrap_or("").to_string()))
 }
 
 /// The organization a folder or a project hangs under, `organizations/<n>`, read
@@ -296,7 +331,7 @@ pub(crate) async fn get_iam_policy(
     resource: &str,
 ) -> Result<serde_json::Value, ApiError> {
     let res = client
-        .post(format!("{}/{}:getIamPolicy", BASE, resource))
+        .post(format!("{}/{}:getIamPolicy", iam_policy_base(resource), resource))
         .bearer_auth(token)
         .json(&serde_json::json!({ "options": { "requestedPolicyVersion": 3 } }))
         .send()
@@ -318,7 +353,7 @@ pub(crate) async fn set_iam_policy(
     policy: &serde_json::Value,
 ) -> Result<(), ApiError> {
     let res = client
-        .post(format!("{}/{}:setIamPolicy", BASE, resource))
+        .post(format!("{}/{}:setIamPolicy", iam_policy_base(resource), resource))
         .bearer_auth(token)
         .json(&serde_json::json!({ "policy": policy }))
         .send()
@@ -398,6 +433,13 @@ pub(crate) async fn move_project(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_organization_s_policy_goes_through_v1_and_every_other_through_v3() {
+        assert_eq!(iam_policy_base("organizations/123456789012"), BASE_V1);
+        assert_eq!(iam_policy_base("folders/123456789012"), BASE);
+        assert_eq!(iam_policy_base("projects/acme-infra-001"), BASE);
+    }
 
     #[test]
     fn pages_are_merged_until_the_token_runs_out() {
