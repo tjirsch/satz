@@ -79,6 +79,16 @@ pub(crate) const DEFAULT_REGION: &str = "europe-west3";
 const QUOTA_HINT: &str = "this 403 is about the billed (quota) project, not a missing permission — \
                           run `gcloud auth application-default set-quota-project <project>`";
 
+/// The note for a sign-in that names no quota project: Google bills such calls to a
+/// shared client project, whose quota answers 429 under load. The infrastructure project
+/// is the one to name, once it exists.
+fn no_quota_project(project_id: &str) -> String {
+    format!(
+        "note: the sign-in names no quota project, so its calls are billed to a shared one and may be \
+         refused with 429 — once {project_id} exists, run `gcloud auth application-default set-quota-project {project_id}`"
+    )
+}
+
 /// Render the end-of-run report. Pure, so its shape is pinned by tests.
 fn render_summary(steps: &[StepOutcome]) -> String {
     let mut out = String::from("\n=== Bootstrap summary ===\n");
@@ -170,10 +180,15 @@ fn identity_matches(expected: &str, actual: &str) -> bool {
 /// Materialize a not-yet-existing organization. The documented trigger: an
 /// EXISTING Google Cloud user's first project (or billing account) creation
 /// auto-provisions the organization for a Workspace/Cloud Identity domain —
-/// so the infrastructure project is created parentless, the organization is awaited,
-/// the project moved under it, and the id written back into the estate. A
-/// NEW user's trigger (console sign-in + accepting the terms) has no API
-/// substitute, which is what the timeout message says.
+/// so the infrastructure project is created parentless, the organization is awaited, its
+/// id written into the estate the moment it appears, and the project placed under it
+/// (Google usually attaches it itself; satz moves it only when it is not there).
+/// A NEW user's trigger (console sign-in + accepting the terms) has no API substitute,
+/// which is what the dry run and the timeout say.
+///
+/// A run that stopped after the organization appeared is continued: the organization of
+/// this directory customer is visible and the infrastructure project exists, so the id is
+/// written and the project placed, and the bootstrap goes on.
 async fn resolve_greenfield_parent(
     client: &reqwest::Client,
     token: &str,
@@ -183,34 +198,69 @@ async fn resolve_greenfield_parent(
     dry_run: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     println!("--- Greenfield: no organization in the estate ---");
-    let orgs = crate::gcp::resourcemanager::search_organizations(client, token)
-        .await
-        .map_err(|e| format!("could not search organizations: {}", e))?;
-    if !orgs.is_empty() {
-        let names: Vec<&str> =
-            orgs.iter().filter_map(|o| o.get("name").and_then(|n| n.as_str())).collect();
-        return Err(format!(
-            "{} organization(s) are already visible ({}) — fill `customer_organization_id` (`satz init` derives it from your sign-in) \
-             instead of --greenfield",
-            orgs.len(),
-            names.join(", ")
-        )
-        .into());
-    }
     let Some(customer_id) = customer_id.filter(|c| !c.trim().is_empty()) else {
         return Err("greenfield needs `customer_id` in the estate: the new organization is matched \
                     by its directoryCustomerId, never taken on faith"
             .into());
     };
+    let orgs = crate::gcp::resourcemanager::search_organizations(client, token)
+        .await
+        .map_err(|e| format!("could not search organizations: {}", e))?;
+    if !orgs.is_empty() {
+        let Some(org) = organization_of_customer(&orgs, customer_id) else {
+            let names: Vec<&str> =
+                orgs.iter().filter_map(|o| o.get("name").and_then(|n| n.as_str())).collect();
+            return Err(format!(
+                "{} organization(s) are visible ({}) and none is directory customer {} — fill \
+                 `customer_organization_id` (`satz init` derives it from your sign-in) instead of --greenfield",
+                orgs.len(),
+                names.join(", "),
+                customer_id
+            )
+            .into());
+        };
+        // the organization exists: a greenfield run that stopped after it appeared
+        let parent = crate::gcp::resourcemanager::project_parent(client, token, project_id)
+            .await
+            .map_err(|e| format!("could not read project {}: {}", project_id, e))?;
+        if parent.is_none() {
+            return Err(format!(
+                "{} is directory customer {}'s organization, and project {} does not exist: the \
+                 organization was not created by a greenfield run. Fill `customer_organization_id = \"{}\"` \
+                 (`satz init` derives it from your sign-in) and run `satz bootstrap` without --greenfield",
+                org,
+                customer_id,
+                project_id,
+                org.trim_start_matches("organizations/")
+            )
+            .into());
+        }
+        println!("{} exists and project {} with it: continuing the greenfield run", org, project_id);
+        if dry_run {
+            println!(
+                "would write customer_organization_id = \"{}\" into {}, place {} under {} if it is \
+                 not there, and go on with the bootstrap",
+                org.trim_start_matches("organizations/"),
+                config_file.display(),
+                project_id,
+                org
+            );
+            return Ok(org);
+        }
+        record_organization(config_file, &org)?;
+        place_under(client, token, project_id, &org).await?;
+        return Ok(org);
+    }
     if dry_run {
         println!(
             "would create project {} WITHOUT a parent (the documented trigger for organization \
-             auto-provisioning), poll organizations:search for directoryCustomerId {}, move the \
-             project under the new organization, and write its id back into {}",
+             auto-provisioning), poll organizations:search for directoryCustomerId {}, write the \
+             organization's id into {} as soon as it appears, and place the project under it",
             project_id,
             customer_id,
             config_file.display()
         );
+        println!("{}", TERMS_FIRST);
         return Err(
             "greenfield --dry-run stops here: everything after the parentless create depends on \
              the organization appearing"
@@ -236,40 +286,81 @@ async fn resolve_greenfield_parent(
         let orgs = crate::gcp::resourcemanager::search_organizations(client, token)
             .await
             .map_err(|e| format!("could not search organizations: {}", e))?;
-        if let Some(hit) = orgs
-            .iter()
-            .find(|o| o.get("directoryCustomerId").and_then(|c| c.as_str()) == Some(customer_id))
-        {
-            org = hit.get("name").and_then(|n| n.as_str()).map(str::to_string);
+        if let Some(hit) = organization_of_customer(&orgs, customer_id) {
+            org = Some(hit);
             break;
         }
     }
     let Some(org) = org else {
         return Err(format!(
-            "the organization did not appear within 5 minutes. The trigger works for a directory \
-             user who has used Google Cloud before; a NEW user must sign in to the Cloud console \
-             once as the admin (accepting the terms creates the organization). Then fill \
-             `customer_organization_id` and re-run WITHOUT --greenfield; project {} exists \
-             parentless and can be moved under the organization with `gcloud beta projects move`.",
-            project_id
+            "the organization did not appear within 5 minutes. {} Project {} exists \
+             parentless; re-run `satz bootstrap <estate> --greenfield` once the organization is \
+             there, and it continues from the project.",
+            TERMS_FIRST, project_id
         )
         .into());
     };
     println!("Organization appeared: {}", org);
+    // the id goes into the estate first: whatever fails after it, the estate names its
+    // organization, and the next run starts from there
+    record_organization(config_file, &org)?;
+    place_under(client, token, project_id, &org).await?;
+    Ok(org)
+}
 
-    crate::gcp::resourcemanager::move_project(client, token, project_id, &org)
-        .await
-        .map_err(|e| format!("could not move {} under {}: {}", project_id, org, e))?;
-    println!("Moved {} under {}", project_id, org);
+/// What a greenfield run needs before its first project: printed by the dry run and named
+/// when the organization does not appear.
+const TERMS_FIRST: &str = "Before the run: the tenant's admin signs in to the Google Cloud console once \
+     and accepts the terms of service — a user who has not is refused by the APIs, and for a \
+     new user that sign-in is what creates the organization.";
 
+/// The organization whose directoryCustomerId is `customer_id`, among those listed.
+fn organization_of_customer(orgs: &[serde_json::Value], customer_id: &str) -> Option<String> {
+    orgs.iter()
+        .find(|o| o.get("directoryCustomerId").and_then(|c| c.as_str()) == Some(customer_id))
+        .and_then(|o| o.get("name").and_then(|n| n.as_str()))
+        .map(str::to_string)
+}
+
+/// Write the organization's id into the estate and say so.
+fn record_organization(config_file: &Path, org: &str) -> Result<(), String> {
     let bare = org.trim_start_matches("organizations/");
     write_param_value(config_file, "customer_organization_id", bare)?;
-    println!(
-        "Wrote customer_organization_id = \"{}\" into {}",
-        bare,
-        config_file.display()
-    );
-    Ok(org)
+    println!("Wrote customer_organization_id = \"{}\" into {}", bare, config_file.display());
+    Ok(())
+}
+
+/// Put the project under `org`: read where it stands first, since Google attaches a
+/// parentless project to the organization it provisions; move it only when it stands
+/// elsewhere, and read again after a refused move — a project that arrived under the
+/// organization meanwhile is where it belongs.
+async fn place_under(client: &reqwest::Client, token: &str, project_id: &str, org: &str) -> Result<(), String> {
+    let parent = |p: Option<String>| p.ok_or_else(|| format!("project {} does not exist", project_id));
+    let now = parent(
+        crate::gcp::resourcemanager::project_parent(client, token, project_id)
+            .await
+            .map_err(|e| format!("could not read project {}: {}", project_id, e))?,
+    )?;
+    if now == org {
+        println!("{} is under {} already", project_id, org);
+        return Ok(());
+    }
+    match crate::gcp::resourcemanager::move_project(client, token, project_id, org).await {
+        Ok(()) => {
+            println!("Moved {} under {}", project_id, org);
+            Ok(())
+        }
+        Err(e) => {
+            let after = crate::gcp::resourcemanager::project_parent(client, token, project_id).await;
+            match after {
+                Ok(Some(p)) if p == org => {
+                    println!("{} is under {}", project_id, org);
+                    Ok(())
+                }
+                _ => Err(format!("could not move {} under {}: {}", project_id, org, e)),
+            }
+        }
+    }
 }
 
 /// Write the organization the greenfield run created into the estate's params.
@@ -647,6 +738,9 @@ pub async fn bootstrap(
     };
 
     let client = reqwest::Client::new();
+    if crate::org_policy::resolve_quota_project().is_none() {
+        println!("{}", no_quota_project(&project_id));
+    }
 
     // 1.5 Verify we are running as the admin this config expects.
     // Every call below is made as the signed-in principal, so running as anyone else either
@@ -1093,6 +1187,23 @@ mod tests {
         assert!(text.contains("not an IAM grant"), "{text}");
         // an estate without the param says so instead of printing an address it made up
         assert!(next_steps("e.satz", None, "b").contains("declares no svc_iac_account"));
+    }
+
+    #[test]
+    fn the_organization_of_a_greenfield_run_is_the_customer_s_and_no_other() {
+        let orgs = vec![
+            serde_json::json!({"name": "organizations/42", "directoryCustomerId": "C0other"}),
+            serde_json::json!({"name": "organizations/123456789012", "directoryCustomerId": "C0example"}),
+        ];
+        assert_eq!(organization_of_customer(&orgs, "C0example").as_deref(), Some("organizations/123456789012"));
+        assert_eq!(organization_of_customer(&orgs, "C0nobody"), None);
+        assert_eq!(organization_of_customer(&[], "C0example"), None);
+    }
+
+    #[test]
+    fn a_sign_in_without_a_quota_project_is_told_the_command_with_the_infrastructure_project() {
+        let note = no_quota_project("acme-infra-001");
+        assert!(note.contains("gcloud auth application-default set-quota-project acme-infra-001"), "{note}");
     }
 
     // --- greenfield write-back ---------------------------------------------

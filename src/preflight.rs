@@ -376,6 +376,11 @@ pub(crate) async fn run(
         Decision::SelfGrant(roles) => {
             let principal = principal.expect("decide() returns SelfGrant only with a principal");
             if dry_run {
+                // the live run reads the policy before it writes it: the dry run makes the same
+                // read, so a caller who may set the policy but not read it is refused here too
+                crate::gcp::resourcemanager::get_iam_policy(client, token, &resource)
+                    .await
+                    .map_err(|e| format!("could not read the IAM policy of {}, which the self-grant reads first: {}", resource, e))?;
                 for role in &roles {
                     println!("  would self-grant {} to user:{} on {}", role, principal, resource);
                 }

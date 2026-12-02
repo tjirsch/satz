@@ -314,12 +314,21 @@ yet, and uses the second trigger:
    open, the one question a bootstrap does not need answered then (every other is
    answered first), creates the infrastructure project WITHOUT a
    parent (the trigger), polls `organizations:search` until the new organization
-   appears (matched by its `directoryCustomerId`, never "the first organization"), moves the
-   project under it, writes the id back into the estate, and continues with the
-   normal prerequisites check and build. If the organization never appears (the
-   signed-in person has not accepted the console terms),
- the timeout names the one-time console sign-in
-   as the fallback.
+   appears (matched by its `directoryCustomerId`, never "the first organization"), writes
+   its id into the estate at once, puts the project under it — Google attaches the
+   project to the organization it provisions, and satz moves it only when it stands
+   elsewhere — and continues with the normal prerequisites check and build. The admin
+   signs in to the Google Cloud console once and accepts the terms of service before the
+   run; the dry run says so. A run that stopped after the organization appeared is
+   continued by the same command: it finds the directory customer's organization and the
+   project, writes the id and goes on. If the organization never appears, the timeout
+   names the console sign-in, and the project stays for the next run.
+
+   A super admin holds the new organization's IAM rights without a role bound to them;
+   satz reads and writes an organization's IAM policy through Resource Manager v1, which
+   honors those rights, so the prerequisites check can grant the roles the bootstrap needs.
+   A sign-in with no quota project is told the command that names the infrastructure
+   project as one.
 
 An estate whose `customer_organization_id` has no value (`none`) or is empty fails with exactly this guidance
 instead of a bare "missing organization id". A transpile of such an estate
