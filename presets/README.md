@@ -899,6 +899,16 @@ hierarchical policy is read before the VPC rules that would otherwise allow inte
 traffic: without them, SSH between two instances in one subnet is denied. An estate that
 wants internal SSH denied as well removes them.
 
+The same policy carries optional threat rules, because an organization takes one
+hierarchical firewall policy and every rule at it is a rule of this one: all traffic from
+TOR exit nodes (`deny_tor_exit_nodes`, 2000), from and to known malicious addresses
+(`deny_malicious_ips`, 2001 and 2002), and from the regions in `denied_region_codes`
+(2003). Each is off by default and written only when asked for. They stand after the
+admin-port rules, match every protocol and port, and log what they deny. Threat lists and
+region matching are Cloud NGFW Standard features: they are billed by the volume of data
+processed for every internet flow a rule evaluates, matched or not
+([pricing](https://cloud.google.com/firewall/pricing)).
+
 Each rule carries the control's full protocol set — SSH on TCP 22 **and SCTP 22**, RDP on
 TCP 3389 **and UDP 3389** — because Google's own detectors check all four and a TCP-only
 deny leaves UDP 3389 open.

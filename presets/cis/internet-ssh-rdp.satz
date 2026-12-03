@@ -53,8 +53,39 @@
 // PROWLER READS THE VPC RULES, NOT THIS POLICY: a VPC rule allowing 0.0.0.0/0 on port
 // 22 still fails there, and report-compliance shows the row CONTESTED. Such a rule has
 // no effect while the policy is attached; deleting it settles the row.
+//
+// THREAT RULES, OPTIONAL AND OFF BY DEFAULT. The same policy can carry the deny rules an
+// organization commonly adds beside the admin-port ones: traffic from TOR exit nodes,
+// traffic from and to known malicious addresses, and traffic from a list of regions. They
+// live here because an organization takes exactly ONE hierarchical firewall policy: a
+// second association is refused unless the existing one is replaced, which the provider
+// cannot do, so every rule at the organization is a rule of this policy. Each is written
+// only when its param asks for it: `deny_tor_exit_nodes`, `deny_malicious_ips` (both
+// directions) and `denied_region_codes` (an empty list writes no rule).
+//
+// THEIR ORDER. The threat rules stand at 2000–2003, after the admin-port rules. A packet
+// to 22 or 3389 is decided at 1000–1003 first — passed on from IAP and the private
+// blocks, denied from everywhere else — and never reaches them. Every other packet is
+// read by the threat rules, which match whole protocols on every port. They cannot catch
+// IAP or private traffic: Google's threat lists and its region data name public internet
+// addresses, and IAP's range is Google's own. No pass rule for the private blocks stands
+// in front of them for that reason; and it would save nothing either, since Cloud NGFW
+// charges for north-south traffic only and traffic between private addresses inside
+// Google Cloud is east-west.
+//
+// THEIR COST. Threat intelligence and region matching are Cloud NGFW Standard features,
+// and Standard is billed per volume of data processed, for every north-south flow such a
+// rule evaluates — matched or not, allowed or denied. With one of them on, the internet
+// traffic of every VM in the organization that reaches it is billed at that rate. That is
+// also why they stand after the admin-port rules, which are Essentials and free: what
+// those decide is not evaluated again. The current rate is on
+// https://cloud.google.com/firewall/pricing.
+//
+// THEY LOG, as the admin-port denies do: a refused connection from a TOR exit node or a
+// known malicious address is the evidence a security review asks for, and what is denied
+// is rare next to what passes. Each entry is charged as logging volume.
 
-pack cis_extensions.internet_ssh_rdp version "1.3"
+pack cis_extensions.internet_ssh_rdp version "1.4"
 
 params {
   // Ranges whose SSH and RDP traffic passes to the VPC firewall rules, which then
@@ -73,6 +104,31 @@ params {
     "2600:2d00:1:7::/64",
     "fc00::/7",
   ]
+  // The optional threat rules, each off until the estate asks for it.
+  deny_tor_exit_nodes = false
+  deny_malicious_ips  = false
+  denied_region_codes = []
+}
+
+question deny_tor_exit_nodes {
+  prompt   = "Deny all traffic from TOR exit nodes, on every port?"
+  why      = "Adds a deny rule for traffic coming from the addresses on Google's list of TOR exit nodes, on every protocol and port, for every network in the organization. It breaks whatever is meant to be reached through TOR, such as a public service that accepts anonymous visitors. Matching against Google's threat lists is a Cloud NGFW Standard feature: it is billed by the volume of data processed for every internet flow the rule evaluates, matched or not, so with it on the inbound internet traffic of every VM in the organization is billed at that rate (https://cloud.google.com/firewall/pricing)."
+  reversal = edit
+  blast    = high
+}
+
+question deny_malicious_ips {
+  prompt   = "Deny all traffic from and to known malicious IP addresses?"
+  why      = "Adds two deny rules: one for traffic coming from, and one for traffic going to, the addresses on Google's list of known malicious IPs, on every protocol and port, for every network in the organization. It breaks a connection to an address that is on the list wrongly, until Google takes it off. Matching against Google's threat lists is a Cloud NGFW Standard feature: it is billed by the volume of data processed for every internet flow a rule evaluates, matched or not, and the outbound rule makes that the outbound internet traffic of every VM in the organization as well (https://cloud.google.com/firewall/pricing)."
+  reversal = edit
+  blast    = high
+}
+
+question denied_region_codes {
+  prompt   = "From which regions is all inbound traffic denied? (two-letter codes; none for no rule)"
+  why      = "Adds one deny rule for traffic coming from addresses Google locates in these regions, on every protocol and port, for every network in the organization: ISO 3166 two-letter codes, such as the regions under sanctions an organization may not trade with. It breaks legitimate users and services in those regions, and an address Google places there wrongly. Region matching is a Cloud NGFW Standard feature: it is billed by the volume of data processed for every internet flow the rule evaluates, matched or not (https://cloud.google.com/firewall/pricing). An empty list writes no rule."
+  reversal = edit
+  blast    = high
 }
 
 question admin_port_source_ranges_ipv6 {
@@ -157,6 +213,62 @@ google_compute_firewall_policy_rule {
         { ip_protocol = "tcp" ports = ["22", "3389"] },
         { ip_protocol = "sctp" ports = ["22"] },
         { ip_protocol = "udp" ports = ["3389"] },
+      ]
+    }
+  }
+  threat_tor_exit_nodes when deny_tor_exit_nodes {
+    firewall_policy = "${{google_compute_firewall_policy.cis_admin_ports.name}}"
+    description     = "All traffic from TOR exit nodes: denied"
+    priority        = 2000
+    direction       = "INGRESS"
+    enable_logging  = true
+    action          = "deny"
+    match {
+      src_threat_intelligences = ["iplist-tor-exit-nodes"]
+      layer4_configs = [
+        { ip_protocol = "all" },
+      ]
+    }
+  }
+  threat_malicious_ips_ingress when deny_malicious_ips {
+    firewall_policy = "${{google_compute_firewall_policy.cis_admin_ports.name}}"
+    description     = "All traffic from known malicious IP addresses: denied"
+    priority        = 2001
+    direction       = "INGRESS"
+    enable_logging  = true
+    action          = "deny"
+    match {
+      src_threat_intelligences = ["iplist-known-malicious-ips"]
+      layer4_configs = [
+        { ip_protocol = "all" },
+      ]
+    }
+  }
+  threat_malicious_ips_egress when deny_malicious_ips {
+    firewall_policy = "${{google_compute_firewall_policy.cis_admin_ports.name}}"
+    description     = "All traffic to known malicious IP addresses: denied"
+    priority        = 2002
+    direction       = "EGRESS"
+    enable_logging  = true
+    action          = "deny"
+    match {
+      dest_threat_intelligences = ["iplist-known-malicious-ips"]
+      layer4_configs = [
+        { ip_protocol = "all" },
+      ]
+    }
+  }
+  threat_denied_regions when denied_region_codes {
+    firewall_policy = "${{google_compute_firewall_policy.cis_admin_ports.name}}"
+    description     = "All traffic from the listed regions: denied"
+    priority        = 2003
+    direction       = "INGRESS"
+    enable_logging  = true
+    action          = "deny"
+    match {
+      src_region_codes = denied_region_codes
+      layer4_configs = [
+        { ip_protocol = "all" },
       ]
     }
   }

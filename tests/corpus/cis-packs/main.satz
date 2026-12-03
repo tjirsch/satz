@@ -34,6 +34,10 @@ params {
   access_approval_notification_emails = [
     "security@example.com",
   ]
+
+  deny_tor_exit_nodes = true
+  deny_malicious_ips  = true
+  denied_region_codes = ["CU", "IR", "KP", "SY"]
 }
 
 terraform {

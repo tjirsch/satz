@@ -13,6 +13,23 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**`cis_extensions.internet_ssh_rdp` 1.4 asks three new questions.** An estate that uses the
+pack — `cis_block_internet_ssh_rdp`, on by default in the CIS baseline — has
+`deny_tor_exit_nodes`, `deny_malicious_ips` and `denied_region_codes` unanswered after
+`merge-presets`, and `satz transpile --apply` and `satz bootstrap` refuse until they are
+answered. What to do: answer the three (`satz interview <estate>`, or bind them in
+`params { }`); the defaults — `false`, `false`, `[]` — write no rule, and the plan does not
+move.
+
+**`… when <param>` on an empty list or an empty object writes nothing.** An attribute or a
+block under a condition was written when its param was an empty list or object, although
+the language reference says only a value counts. It is left out now. Find it with
+`grep -n " when " <estate files>` for a condition whose param is a list or an object bound
+`[]` or `{}`; bind a value to keep the block. No pack in the library has such a condition
+bound empty, and the plan of an estate that has none does not move.
+
 ### v0.126.0
 
 **An estate that binds no organization id writes no HCL code that stands under the
@@ -2049,6 +2066,7 @@ the private history recorded them.
 | `cis_extensions.access_approval` | 1.2 | 2026-11-20 | the texts follow the glossary (ADR 0095): the notification list question and the claim's interpretation and risk say "organization" where they said "organisation"; nothing emitted changes |
 | `cis_extensions.cmek` | 1.5 | 2026-11-20 | the texts follow the glossary (ADR 0095): the adoption notice, the key project question and the claims' interpretations and risks say "organization" where they said "organisation" or "org"; nothing emitted changes |
 | `cis_extensions.dns_logging` | 1.4 | 2026-11-20 | the texts follow the glossary (ADR 0095): the adoption notice and the claim's duty say "organization" where they said "organisation" or "org"; nothing emitted changes |
+| `cis_extensions.internet_ssh_rdp` | 1.4 | 2026-12-03 | optional threat rules in the same organization policy, each off until asked for: all traffic from TOR exit nodes (`deny_tor_exit_nodes`), from and to known malicious addresses (`deny_malicious_ips`), and from a list of regions (`denied_region_codes`), at priorities 2000–2003 after the admin-port rules, logged. Three new questions; their defaults write nothing, and the plan does not move. The rules are Cloud NGFW Standard features, billed by data processed for every internet flow they evaluate, which each question says |
 | `cis_extensions.internet_ssh_rdp` | 1.3 | 2026-11-20 | the texts follow the glossary (ADR 0095): the IPv6 range question and the claim's interpretation say "organization" where they said "organisation"; nothing emitted changes |
 | `monitoring.organization_audit_logsink` | 1.9 | 2026-11-20 | the texts follow the glossary (ADR 0095): the folder and bucket questions, the claims' interpretation and risks say "organization" where they said "organisation" or "org"; nothing emitted changes |
 | `cis_extensions.api_key_services` | 1.5 | 2026-11-20 | the texts follow the glossary (ADR 0095): the adoption notice says "organization" where it said "organisation"; nothing emitted changes |
