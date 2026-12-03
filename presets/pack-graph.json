@@ -343,7 +343,7 @@
     },
     {
       "path": "presets/cis/internet-ssh-rdp.satz",
-      "version": "1.3",
+      "version": "1.4",
       "role": "pack",
       "gate": "cis_block_internet_ssh_rdp",
       "gate_declared_in": "presets/cis/CIS-GCP-Foundation-4.0.satz",

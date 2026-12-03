@@ -3476,6 +3476,9 @@ fn truthy(v: Option<&serde_yaml::Value>) -> bool {
         Some(serde_yaml::Value::String(s)) => !s.is_empty() && s != "false",
         Some(serde_yaml::Value::Null) | None => false,
         Some(v) if is_no_value(v) => false,
+        // an empty list and an empty object carry no value, as docs/language.md says
+        Some(serde_yaml::Value::Sequence(items)) => !items.is_empty(),
+        Some(serde_yaml::Value::Mapping(entries)) => !entries.is_empty(),
         Some(_) => true,
     }
 }
@@ -5293,7 +5296,22 @@ params {
             }
         }
 
-        #[test]
+        /// A condition holds where its param carries a value: an empty list and an empty
+    /// object carry none, as `false`, `""` and no binding do.
+    #[test]
+    fn an_empty_list_or_object_is_no_value_to_a_condition() {
+        let v = |s: &str| serde_yaml::from_str::<serde_yaml::Value>(s).unwrap();
+        assert!(!truthy(Some(&v("[]"))));
+        assert!(!truthy(Some(&v("{}"))));
+        assert!(!truthy(Some(&v("false"))));
+        assert!(!truthy(Some(&v("''"))));
+        assert!(!truthy(None));
+        assert!(truthy(Some(&v("[CU]"))));
+        assert!(truthy(Some(&v("{a: 1}"))));
+        assert!(truthy(Some(&v("true"))));
+    }
+
+    #[test]
         fn a_pack_that_is_on_contributes_and_one_that_is_off_does_not() {
             let estate = |on: bool| {
                 format!("estate e\nparams {{\n  want = {}\n}}\nuse \"base.satz\"\nuse \"one.satz\" when want\n", on)

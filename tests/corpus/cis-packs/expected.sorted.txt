@@ -37,7 +37,14 @@
       "2600:2d00:1:7::/64",
       "35.235.240.0/20",
       "::/0"
+      "CU",
+      "IR",
+      "KP",
+      "SY"
       "fc00::/7"
+      "iplist-known-malicious-ips"
+      "iplist-known-malicious-ips"
+      "iplist-tor-exit-nodes"
       ]
       ]
       ]
@@ -77,6 +84,10 @@
       enforce = "TRUE"
       enforce = "TRUE"
       enforce = "TRUE"
+      ip_protocol = "all"
+      ip_protocol = "all"
+      ip_protocol = "all"
+      ip_protocol = "all"
       ip_protocol = "sctp"
       ip_protocol = "sctp"
       ip_protocol = "sctp"
@@ -128,7 +139,12 @@
     ]
     ]
     ]
+    ]
+    ]
+    ]
+    ]
     cloud_product = "all"
+    dest_threat_intelligences = [
     enrollment_level = "BLOCK_ALL"
     google_org_policy_custom_constraint.cis_dns_logging,
     google_org_policy_custom_constraint.cis_sql_deletion_protection,
@@ -184,6 +200,10 @@
     layer4_configs {
     layer4_configs {
     layer4_configs {
+    layer4_configs {
+    layer4_configs {
+    layer4_configs {
+    layer4_configs {
     reset = true
     reset = true
     reset = true
@@ -228,6 +248,9 @@
     src_ip_ranges = [
     src_ip_ranges = [
     src_ip_ranges = [
+    src_region_codes = [
+    src_threat_intelligences = [
+    src_threat_intelligences = [
     }
     }
     }
@@ -271,6 +294,10 @@
     }
     }
     }
+    }
+    }
+    }
+    }
   ]
   ]
   ]
@@ -317,6 +344,10 @@
   ]
   ]
   ]
+  action = "deny"
+  action = "deny"
+  action = "deny"
+  action = "deny"
   action = "deny"
   action = "deny"
   action = "goto_next"
@@ -367,6 +398,10 @@
   depends_on = [
   depends_on = [
   depends_on = [
+  description = "All traffic from TOR exit nodes: denied"
+  description = "All traffic from known malicious IP addresses: denied"
+  description = "All traffic from the listed regions: denied"
+  description = "All traffic to known malicious IP addresses: denied"
   description = "CIS 3.6/3.7: SSH and RDP from the internet denied, listed ranges passed to the VPC rules"
   description = "CIS 5.0 2.13, the enforceable half. A Cloud DNS policy carries enableLogging = true. It cannot require that a network HAS a policy — that half is verified live."
   description = "CIS 5.0 6.6. PostgreSQL and MySQL instances carry the IAM authentication flag set to on; SQL Server instances pass."
@@ -375,6 +410,10 @@
   description = "SSH and RDP from the IPv6 internet: denied"
   description = "SSH and RDP from the listed IPv4 ranges: the VPC firewall rules decide"
   description = "SSH and RDP from the listed IPv6 ranges: the VPC firewall rules decide"
+  direction = "EGRESS"
+  direction = "INGRESS"
+  direction = "INGRESS"
+  direction = "INGRESS"
   direction = "INGRESS"
   direction = "INGRESS"
   direction = "INGRESS"
@@ -384,12 +423,24 @@
   display_name = "Cloud SQL: deletion protection on"
   enable_logging = true
   enable_logging = true
+  enable_logging = true
+  enable_logging = true
+  enable_logging = true
+  enable_logging = true
   enrolled_services {
   firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.id}"
   firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
   firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
   firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
   firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
+  firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
+  firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
+  firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
+  firewall_policy = "${google_compute_firewall_policy.cis_admin_ports.name}"
+  match {
+  match {
+  match {
+  match {
   match {
   match {
   match {
@@ -491,6 +542,14 @@
   priority = 1001
   priority = 1002
   priority = 1003
+  priority = 2000
+  priority = 2001
+  priority = 2002
+  priority = 2003
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
   provider = google.google
   provider = google.google
   provider = google.google
@@ -630,6 +689,10 @@
   }
   }
   }
+  }
+  }
+  }
+  }
 # Declared reset: while the state holds its rules, the API refuses the in-place update (Cannot set PolicyRules if reset is true).
 # Declared reset: while the state holds its rules, the API refuses the in-place update (Cannot set PolicyRules if reset is true).
 # Declared reset: while the state holds its rules, the API refuses the in-place update (Cannot set PolicyRules if reset is true).
@@ -654,6 +717,10 @@ resource "google_compute_firewall_policy_rule" "cis_admin_ports_internet_ipv4" {
 resource "google_compute_firewall_policy_rule" "cis_admin_ports_internet_ipv6" {
 resource "google_compute_firewall_policy_rule" "cis_admin_ports_listed" {
 resource "google_compute_firewall_policy_rule" "cis_admin_ports_listed_ipv6" {
+resource "google_compute_firewall_policy_rule" "threat_denied_regions" {
+resource "google_compute_firewall_policy_rule" "threat_malicious_ips_egress" {
+resource "google_compute_firewall_policy_rule" "threat_malicious_ips_ingress" {
+resource "google_compute_firewall_policy_rule" "threat_tor_exit_nodes" {
 resource "google_org_policy_custom_constraint" "cis_dns_logging" {
 resource "google_org_policy_custom_constraint" "cis_sql_deletion_protection" {
 resource "google_org_policy_custom_constraint" "cis_sql_iam_authentication" {
@@ -748,6 +815,10 @@ resource "google_organization_access_approval_settings" "access_approval" {
 }
 }
 }
+}
+}
+}
+}
 ---tfvars---
     "enforce" = "TRUE"
   "//cloudresourcemanager.googleapis.com/organizations/123456789"
@@ -758,7 +829,11 @@ resource "google_organization_access_approval_settings" "access_approval" {
   "34560000"
   "35.235.240.0/20",
   "@example.com"
+  "CU",
   "INTERNAL"
+  "IR",
+  "KP",
+  "SY"
   "bigquery.googleapis.com",
   "dataproc.googleapis.com"
   "fc00::/7"
@@ -774,6 +849,7 @@ resource "google_organization_access_approval_settings" "access_approval" {
   "under:organizations/123456789"
   {
   }
+]
 ]
 ]
 ]
@@ -819,5 +895,8 @@ cmek-allowed-key-projects = [
 cmek-required-services = [
 customer-domain = "example.com"
 customer-organization-id = "123456789"
+denied-region-codes = [
+deny-malicious-ips = true
+deny-tor-exit-nodes = true
 essential-contacts-allowed-domains = [
 ---imports---
