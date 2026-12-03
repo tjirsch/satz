@@ -259,12 +259,21 @@ pub(crate) fn load_global_settings() -> Result<GlobalSettings, Box<dyn std::erro
     Ok(defaults)
 }
 
+/// Where the keys of the settings file are documented: the README's table.
+pub(crate) const SETTINGS_DOCS: &str = "https://github.com/tjirsch/satz#user-settings-configsatzsatztoml";
+
 /// The settings file's text as settings. A file that does not parse, a key satz does not
 /// read and a value a key does not take are refused naming the file and the line: reading
 /// such a file as defaults would be a reset the next save writes back.
 fn parse_global_settings(path: &Path, content: &str) -> Result<GlobalSettings, String> {
     toml::from_str(content)
-        .map_err(|e| format!("{}\nFix the file, or delete it and satz writes it anew with the defaults.", describe_toml_error(path, content, &e)))
+        .map_err(|e| {
+            format!(
+                "{}\nFix the file, or delete it and satz writes it anew with the defaults. The keys it takes: {}",
+                describe_toml_error(path, content, &e),
+                SETTINGS_DOCS
+            )
+        })
 }
 
 pub(crate) fn save_global_settings(settings: &GlobalSettings) -> Result<(), Box<dyn std::error::Error>> {
@@ -457,6 +466,7 @@ mod config_error_tests {
         let key = refused("self_update_frequncy = \"never\"\n");
         assert!(key.contains("satz.toml") && key.contains("unknown field `self_update_frequncy`"), "{key}");
         assert!(key.contains("self_update_frequency") && key.contains("last_update_check") && key.contains("silence"), "the keys there are: {key}");
+        assert!(key.contains(super::SETTINGS_DOCS), "the refusal links the keys: {key}");
 
         for value in ["Never", "weekly", ""] {
             let msg = refused(&format!("self_update_frequency = \"{value}\"\n"));
