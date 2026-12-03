@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.127.0
 
 **`cis_extensions.internet_ssh_rdp` 1.4 asks three new questions.** An estate that uses the
 pack — `cis_block_internet_ssh_rdp`, on by default in the CIS baseline — has
