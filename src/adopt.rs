@@ -2000,6 +2000,25 @@ resource "google_project_iam_member" "fresh_writer" {
         assert_eq!(table.matches("holds rules live").count(), 1, "{table}");
     }
 
+    /// `adopt --only google_cloud_identity_group` takes over the group a delegation creates and
+    /// never looks up the group of an entry that leaves it to the directory: the estate writes
+    /// no such group, so there is nothing to import and nothing the estate would own.
+    #[tokio::test]
+    async fn adopting_groups_leaves_a_group_the_directory_owns_alone() {
+        use crate::project::tests::{central, emitted, presets};
+        let delegations = "{ name = \"shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" }, { name = \"rag\" estate_account_user_group = \"gcp-rag-admins@example.com\" create_group = false }";
+        let (out, _) = emitted(&central("adopt-groups", delegations, "", ""), &presets);
+        let mut live = fake();
+        live.groups.insert("gcp-shop-admins@example.com".into(), "groups/00shop".into());
+        live.groups.insert("gcp-rag-admins@example.com".into(), "groups/00rag".into());
+        let only: BTreeSet<String> = ["google_cloud_identity_group".to_string()].into();
+        let rs = resolve(&out.manifest, &rules(&[]), &Options { only, activate: false }, &mut live).await;
+        assert_eq!(outcome(&rs, "google_cloud_identity_group.deploy_shop_users"), &Outcome::Resolved { id: "groups/00shop".into(), verified: true });
+        assert!(!rs.iter().any(|r| r.address.contains("deploy_rag_users")), "{:?}", rs.iter().map(|r| &r.address).collect::<Vec<_>>());
+        assert!(live.calls.contains(&"group gcp-shop-admins@example.com".to_string()), "{:?}", live.calls);
+        assert!(!live.calls.iter().any(|c| c.contains("gcp-rag-admins")), "{:?}", live.calls);
+    }
+
     #[tokio::test]
     async fn only_filters_and_absent_group_makes_memberships_on_apply() {
         let rules = rules(&[]);

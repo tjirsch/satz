@@ -469,6 +469,11 @@ plan does not create it a second time:
 satz adopt C0example.satz --only google_cloud_identity_group --execute --import
 ```
 
+A group the directory provides itself — one synced into Cloud Identity from another identity
+provider — is not created and not imported: the entry says `create_group = false`, the plan
+shows no group, and the grants go to the address. Google refuses a grant to a group that
+does not exist, so that group exists before the apply.
+
 A grant the pack does not state, or a role on a folder the teams share, is not in the plan.
 If one is, stop: something other than the pack wrote it. In satz-studio: Apply, then plan
 and apply in its list of steps.
@@ -666,7 +671,8 @@ account works in it, an entry of `delegations`.
 
 **What the workload's team asks for:** a name for the delegation (`payments`: lowercase
 letters, digits and `-`, starting with a letter); the address of its estate account user
-group, which the delegation creates; the folders or projects; the APIs its calls need beyond the standard
+group, which the delegation creates unless the entry says `create_group = false` and the
+directory provides it; the folders or projects; the APIs its calls need beyond the standard
 six (`cloudbilling`, `cloudresourcemanager`, `iam`, `iamcredentials`, `serviceusage`,
 `storage`, each `.googleapis.com`); and `budgets = true` for a budget on its own project or
 folder.
