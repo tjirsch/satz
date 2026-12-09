@@ -139,7 +139,7 @@
     },
     {
       "path": "presets/monitoring/project-cis-log-alerts.satz",
-      "version": "1.1",
+      "version": "1.2",
       "role": "pack",
       "gate": "use_project_cis_log_alerts",
       "gate_declared_in": "presets/estate-map.satz",

@@ -191,6 +191,24 @@ pub(crate) struct EmitOut {
     /// Per resource declared outside the project or folder its type is scoped to, which
     /// sets none itself.
     pub unscoped: Vec<Unscoped>,
+    /// Per alert condition on a log-based metric whose filter restricts no
+    /// `resource.type`.
+    pub unrestricted_alert_filters: Vec<UnrestrictedAlertFilter>,
+}
+
+/// An alert condition Monitoring refuses at apply: its filter names a log-based metric
+/// (`metric.type="logging.googleapis.com/user/…"`) and no `resource.type` (Error 400,
+/// `must specify a restriction on "resource.type" in the filter`). The plan does not see
+/// it; the apply that creates the policy does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnrestrictedAlertFilter {
+    pub address: String,
+    /// the condition's `display_name`, or its position in the policy when it has none
+    pub condition: String,
+    /// the metric type the filter names, as written: `logging.googleapis.com/user/<name>`
+    pub metric: String,
+    /// where the declaring block starts
+    pub origin: Option<(String, u32)>,
 }
 
 /// A resource whose type takes a `project` (or a `folder`), declared where no project
@@ -299,6 +317,49 @@ pub(crate) fn wrong_shapes(block: &hcl::Block, registry: &crate::schema::Resourc
     let Some((_, schema)) = registry.resources.get(*tf_type) else { return Vec::new() };
     let mut out = Vec::new();
     walk(block.body(), &schema.block, "", &mut out);
+    out
+}
+
+/// The text of a string or a quoted template, as written; `None` for anything else.
+fn quoted_text(expr: &hcl::Expression) -> Option<&str> {
+    match expr {
+        hcl::Expression::String(s) => Some(s),
+        hcl::Expression::TemplateExpr(t) => match &**t {
+            hcl::TemplateExpr::QuotedString(s) => Some(s),
+            hcl::TemplateExpr::Heredoc(h) => Some(&h.template),
+        },
+        _ => None,
+    }
+}
+
+/// Every condition of a `google_monitoring_alert_policy` block whose filter names a
+/// log-based metric and restricts no `resource.type`: `(condition, metric)`. A
+/// threshold's and an absence's `filter` are read; every other block type is not one.
+pub(crate) fn unrestricted_alert_filters(block: &hcl::Block) -> Vec<(String, String)> {
+    const USER_METRIC: &str = "logging.googleapis.com/user/";
+    if !matches!(block.labels(), [t, _] if t.as_str() == "google_monitoring_alert_policy") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (i, condition) in block.body().blocks().filter(|b| b.identifier() == "conditions").enumerate() {
+        let name = condition
+            .body()
+            .attributes()
+            .find(|a| a.key() == "display_name")
+            .and_then(|a| quoted_text(a.expr()))
+            .map(|s| format!("\"{}\"", s))
+            .unwrap_or_else(|| format!("#{}", i + 1));
+        for kind in condition.body().blocks().filter(|b| matches!(b.identifier(), "condition_threshold" | "condition_absent")) {
+            let Some(filter) = kind.body().attributes().find(|a| a.key() == "filter").and_then(|a| quoted_text(a.expr())) else { continue };
+            let Some(at) = filter.find(USER_METRIC) else { continue };
+            if filter.contains("resource.type") {
+                continue;
+            }
+            let rest = &filter[at..];
+            let end = rest.find('"').unwrap_or(rest.len());
+            out.push((name.clone(), rest[..end].trim_end_matches('\\').to_string()));
+        }
+    }
     out
 }
 
@@ -771,6 +832,20 @@ pub(crate) fn emit(folded: &Folded, ctx: &EmitCtx) -> Result<EmitOut, String> {
             .collect(),
         None => Vec::new(),
     };
+    let unrestricted_alert_filters: Vec<UnrestrictedAlertFilter> = blocks
+        .iter()
+        .filter(|b| b.identifier() == "resource")
+        .flat_map(|b| {
+            let address = block_address(b).unwrap_or_default();
+            let origin = manifest.resources.get(&address).and_then(|r| r.origin.clone());
+            unrestricted_alert_filters(b).into_iter().map(move |(condition, metric)| UnrestrictedAlertFilter {
+                address: address.clone(),
+                condition,
+                metric,
+                origin: origin.clone(),
+            })
+        })
+        .collect();
     let unscoped: Vec<Unscoped> = unscoped
         .into_iter()
         .map(|(address, scope)| Unscoped {
@@ -791,7 +866,7 @@ pub(crate) fn emit(folded: &Folded, ctx: &EmitCtx) -> Result<EmitOut, String> {
         }
     }
     let imports_tf = hcl::to_string(&import_body.build()).map_err(|e| e.to_string())?;
-    Ok(EmitOut { main_tf, imports_tf, interface_tf: String::new(), names: Default::default(), manifest, missing_required, wrong_shapes, unscoped })
+    Ok(EmitOut { main_tf, imports_tf, interface_tf: String::new(), names: Default::default(), manifest, missing_required, wrong_shapes, unscoped, unrestricted_alert_filters })
 }
 
 /// The rendering pass's blocks in the real pass's order, each carrying the real block's
@@ -2733,6 +2808,77 @@ resource "google_storage_bucket" "a_list_for_a_string" {
     }
 }
 
+
+#[cfg(test)]
+mod alert_filter_tests {
+    //! Monitoring refuses an alert condition on a log-based metric whose filter restricts
+    //! no `resource.type` — at apply, after the plan passed and the metrics were created.
+    //! The per-project CIS pack shipped eight such policies.
+    use super::*;
+
+    #[test]
+    fn a_log_metric_condition_without_a_resource_type_is_named_with_its_metric() {
+        let body = hcl::parse(
+            r#"
+resource "google_monitoring_alert_policy" "bare" {
+  display_name = "x"
+  combiner     = "OR"
+  conditions {
+    display_name = "Network changed"
+    condition_threshold {
+      filter     = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.net.name}\""
+      comparison = "COMPARISON_GT"
+    }
+  }
+  conditions {
+    condition_absent {
+      filter   = "metric.type=\"logging.googleapis.com/user/heartbeat\""
+      duration = "600s"
+    }
+  }
+}
+resource "google_monitoring_alert_policy" "pinned" {
+  display_name = "x"
+  combiner     = "OR"
+  conditions {
+    display_name = "Network changed"
+    condition_threshold {
+      filter     = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.net.name}\" AND resource.type=\"gce_network\""
+      comparison = "COMPARISON_GT"
+    }
+  }
+}
+resource "google_monitoring_alert_policy" "not_a_log_metric" {
+  display_name = "x"
+  combiner     = "OR"
+  conditions {
+    display_name = "CPU"
+    condition_threshold {
+      filter     = "metric.type=\"compute.googleapis.com/instance/cpu/utilization\""
+      comparison = "COMPARISON_GT"
+    }
+  }
+}
+resource "google_logging_metric" "not_a_policy" {
+  name   = "logging.googleapis.com/user/x"
+  filter = "metric.type=\"logging.googleapis.com/user/x\""
+}
+"#,
+        )
+        .unwrap();
+        let blocks: Vec<&hcl::Block> = body.blocks().collect();
+        assert_eq!(
+            unrestricted_alert_filters(blocks[0]),
+            vec![
+                ("\"Network changed\"".to_string(), "logging.googleapis.com/user/${google_logging_metric.net.name}".to_string()),
+                ("#2".to_string(), "logging.googleapis.com/user/heartbeat".to_string()),
+            ]
+        );
+        assert!(unrestricted_alert_filters(blocks[1]).is_empty());
+        assert!(unrestricted_alert_filters(blocks[2]).is_empty());
+        assert!(unrestricted_alert_filters(blocks[3]).is_empty());
+    }
+}
 
 #[cfg(test)]
 mod grant_condition_tests {

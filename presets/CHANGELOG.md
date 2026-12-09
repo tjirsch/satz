@@ -13,6 +13,23 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**An alert condition on a log-based metric whose filter restricts no `resource.type` is
+refused.** Monitoring refuses such a condition at apply (`Error 400: … must specify a
+restriction on "resource.type" in the filter`), after the plan passed and the metrics were
+created; `satz transpile` now refuses it at every validation level (`alert-filter`), naming
+the `google_monitoring_alert_policy`, the condition and the metric. Find it with
+`grep -n 'logging.googleapis.com/user/' <estate files>` for a `condition_threshold` or
+`condition_absent` filter without `resource.type`. What to write: end the filter in
+`AND resource.type=\"<type>\"`, the monitored resource type of the metric's log entries
+where Monitoring knows it (the `monitoredResourceTypes` of the metric descriptor), `global`
+otherwise. The library's `project_cis_log_alerts` 1.1 is such a pack; `satz merge-presets`
+brings 1.2, and a `.local.satz` fork of it takes the same edit (the 1.2 filters are in
+`presets/monitoring/project-cis-log-alerts.satz`). A policy that was never created — every
+one of them, since Google refused them — is created by the next apply; nothing else in the
+plan moves.
+
 ### v0.127.0
 
 **`cis_extensions.internet_ssh_rdp` 1.4 asks three new questions.** An estate that uses the
@@ -2039,6 +2056,7 @@ the private history recorded them.
 
 | pack | version | date | change |
 |---|---|---|---|
+| `project_cis_log_alerts` | 1.2 | 2026-12-09 | alert filters pin resource.type; 1.1 could not be applied (Error 400). A plan creates the 8 policies; metrics and channel unchanged. Each condition filter ends in `AND resource.type="<type>"` — `global` for 2.5–2.9, `gcs_bucket` for 2.11 — and the 2.10 and 2.12 policies carry two conditions joined by `OR`, `gce_network` and `global`, `cloudsql_database` and `global` |
 | `delegation` | 2.3 | 2026-11-28 | the delegation's estate account holds `roles/serviceusage.serviceUsageConsumer` on its own infrastructure project: a workload estate bills every call there, and without it Google refuses the first call into the workload's projects (`serviceusage.services.use` denied) |
 | `delegation` | 2.2 | 2026-11-27 | each delegation's estate account user group is created, empty: a `google_cloud_identity_group` at the entry's `estate_account_user_group` address in the customer's directory, `deploy_<name>_users`, and the group's grants wait for it; its members are added in the directory. A plan shows one group created per delegation. An estate whose group exists already imports it once, before the first apply: `satz adopt <estate> --only google_cloud_identity_group --execute --import`. The organization's estate account needs Groups Admin in the Google admin console |
 | `delegated_projects` | 2.1 | 2026-11-25 | an entry takes an optional `display_name`, the project's display name, which is the entry's `name` when left out; the list's pattern holds it to Google's rule for a project display name — 4 to 30 letters, digits, spaces, hyphens, single and double quotes and exclamation points — so an entry such as `{ name = "cat" … }` is refused by the transpile and by `satz add-entry`, naming the entry, the field, the value and the pattern, where it failed at `tofu validate`. Nothing emitted changes for an entry whose name is a valid display name |

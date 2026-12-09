@@ -57,7 +57,7 @@ One page per pristine pack, derived from the pack file by `satz doc-presets`, in
 |---|---|---|---|---|
 | [`monitoring.organization_audit_logsink`](organization-audit-logsink.md) | 1.9 | Organization-wide audit log sink into a GCS bucket — the compliance archive. | 5 | 6 — cis-gcp 4.0, cis-gcp 5.0 |
 | [`monitoring.organization_cis_log_alerts_central`](organization-cis-log-alerts-central.md) | 1.8 | Centralized log-based alerting for CIS 2.5-2.12 in 5.0 numbering, 2.4-2.11 in 4.0. | 20 | 18 — cis-gcp 4.0, cis-gcp 5.0 |
-| [`project_cis_log_alerts`](project-cis-log-alerts.md) | 1.1 | CIS log metric filters and alert policies, per project. | 17 | — |
+| [`project_cis_log_alerts`](project-cis-log-alerts.md) | 1.2 | CIS log metric filters and alert policies, per project. | 17 | — |
 | [`essential_contacts_organization`](essential-contacts-organization.md) | 1.5 | One organization-level Essential Contact, subscribed to every notification category Google routes. | 1 | — |
 
 ## Networking
