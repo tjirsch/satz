@@ -240,7 +240,7 @@ pub(crate) mod tests {
 
     /// The estate `satz init` writes for the example organization, with its workload folder
     /// answered, the delegation packs, the entries given and `extra` params.
-    fn central(tag: &str, delegations: &str, projects: &str, extra: &str) -> String {
+    pub(crate) fn central(tag: &str, delegations: &str, projects: &str, extra: &str) -> String {
         // one directory per call: tests that take the same tag run at once
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -257,7 +257,7 @@ pub(crate) mod tests {
     }
 
     /// The library's packs from the repository, every other path refused.
-    fn presets(p: &str) -> Result<String, String> {
+    pub(crate) fn presets(p: &str) -> Result<String, String> {
         match p {
             "presets/delegation.satz" | "presets/delegated-projects.satz" => std::fs::read_to_string(p).map_err(|e| e.to_string()),
             other => Err(format!("no {}", other)),
@@ -265,6 +265,12 @@ pub(crate) mod tests {
     }
 
     fn compile(src: &str, loader: &dyn Fn(&str) -> Result<String, String>) -> (crate::manifest::Manifest, crate::interface::Interface) {
+        let (out, i) = emitted(src, loader);
+        (out.manifest, i)
+    }
+
+    /// The estate `src` transpiled: the HCL code and the manifest, and its interface.
+    pub(crate) fn emitted(src: &str, loader: &dyn Fn(&str) -> Result<String, String>) -> (crate::emitter::EmitOut, crate::interface::Interface) {
         let reg = crate::corpus::registry();
         let resolver = crate::EstateResolver { registry: &reg };
         let fe = satz_core::pipeline::compile_estate("e.satz", src, &resolver, loader).unwrap_or_else(|e| panic!("front-end: {}\n{}", e, src));
@@ -275,7 +281,7 @@ pub(crate) mod tests {
         let out = crate::emitter::emit(&folded, &ctx).unwrap();
         let i = crate::interface::build("e", &fe.exports, &fe.interfaces, &out.manifest, "hashicorp/google", None)
             .unwrap_or_else(|r| panic!("an export refused: {:?}", r));
-        (out.manifest, i)
+        (out, i)
     }
 
     const DELEGATIONS: &str = "{ name = \"payments\" estate_account_user_group = \"payments-owners@example.com\" }, { name = \"data\" estate_account_user_group = \"lake-owners@example.com\" }";
@@ -359,6 +365,113 @@ pub(crate) mod tests {
         let (manifest, i) = compile(&central("none", "", "", ""), &presets);
         assert!(!manifest.resources.values().any(|r| r.tf_type == "google_project" && r.address().contains("deploy_")));
         assert!(i.projects().is_empty(), "{:?}", i.projects());
+    }
+
+    /// The resources of the HCL code `main_tf` that grant to `member`, by address, each with
+    /// the addresses its `depends_on` names.
+    fn grants_to(main_tf: &str, member: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+        let body = hcl::parse(main_tf).unwrap();
+        body.blocks()
+            .filter(|b| b.identifier() == "resource")
+            .filter(|b| b.body.attributes().any(|a| a.key() == "member" && a.expr == hcl::Expression::String(member.to_string())))
+            .map(|b| {
+                let deps = b
+                    .body
+                    .attributes()
+                    .find(|a| a.key() == "depends_on")
+                    .map(|a| match &a.expr {
+                        hcl::Expression::Array(items) => items.iter().map(|e| hcl::format::to_string(e).unwrap()).collect(),
+                        other => panic!("depends_on is no list: {:?}", other),
+                    })
+                    .unwrap_or_default();
+                (b.labels().iter().map(|l| l.as_str()).collect::<Vec<_>>().join("."), deps)
+            })
+            .collect()
+    }
+
+    /// An entry creates its estate account user group unless it says `create_group = false`;
+    /// then no group is written, the grants still go to the address, and none waits for a
+    /// group the estate does not declare. The interface publishes the address either way.
+    #[test]
+    fn a_delegation_creates_its_group_unless_the_entry_leaves_it_to_the_directory() {
+        let delegations = "{ name = \"payments\" estate_account_user_group = \"payments-owners@example.com\" }, { name = \"data\" estate_account_user_group = \"lake-owners@example.com\" create_group = false }";
+        let (out, i) = emitted(&central("directory-group", delegations, "", ""), &presets);
+        let groups: Vec<String> = out.manifest.of_type("google_cloud_identity_group").map(|r| r.address()).collect();
+        assert!(groups.contains(&"google_cloud_identity_group.deploy_payments_users".to_string()), "{:?}", groups);
+        assert!(!groups.iter().any(|g| g.contains("deploy_data")), "{:?}", groups);
+        assert!(!out.main_tf.contains("deploy_data_users"), "{}", out.main_tf);
+        assert!(out.manifest.of_type("google_cloud_identity_group").all(|r| r.nested.get("group_key.id").map(String::as_str) != Some("lake-owners@example.com")));
+
+        // the default: three grants to the group, each waiting for it
+        let created = grants_to(&out.main_tf, "group:payments-owners@example.com");
+        assert_eq!(created.len(), 3, "{:?}", created);
+        for (address, deps) in &created {
+            assert!(deps.contains(&"google_cloud_identity_group.deploy_payments_users".to_string()), "{} — {:?}", address, deps);
+        }
+        // the directory's group: the same three grants, by address, waiting for no group
+        let provided = grants_to(&out.main_tf, "group:lake-owners@example.com");
+        assert_eq!(provided.len(), 3, "{:?}", provided);
+        for (address, deps) in &provided {
+            assert!(!deps.iter().any(|d| d.starts_with("google_cloud_identity_group.")), "{} — {:?}", address, deps);
+        }
+        assert!(
+            provided.keys().any(|a| a.starts_with("google_project_iam_member."))
+                && provided.keys().filter(|a| a.starts_with("google_service_account_iam_member.")).count() == 2,
+            "{:?}",
+            provided
+        );
+
+        // the workload estate reads the address in both cases
+        for (name, group) in [("delegation-payments", "payments-owners@example.com"), ("delegation-data", "lake-owners@example.com")] {
+            let export = i.module_outputs(name).into_iter().find(|o| o.name == "estate_account_user_group").unwrap_or_else(|| panic!("{}", name));
+            assert_eq!(export.static_text().as_deref(), Some(group));
+        }
+    }
+
+    /// Two groups with one address are refused at the transpile; an entry that creates no group
+    /// declares none, so its address may be a group the estate declares elsewhere.
+    #[test]
+    fn an_entry_that_creates_no_group_is_no_second_group_of_its_address() {
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        // the estate's own estate account user group, `svc-iac-users@example.com`, named again
+        let twice = |create: &str| central(&format!("twice{}", create.len()), &format!("{{ name = \"shop\" estate_account_user_group = \"svc-iac-users@example.com\"{} }}", create), "", "");
+        let src = twice("");
+        let fe = satz_core::pipeline::compile_estate("e.satz", &src, &resolver, &presets).unwrap();
+        let folded = satz_core::pipeline::fold_fragments(&resolver, &fe.fragments);
+        let mut ctx = crate::emitter::EmitCtx::from_front_end(&fe);
+        ctx.registry = Some(&reg);
+        let e = crate::emitter::emit(&folded, &ctx).err().expect("two groups with one address transpiled");
+        assert!(e.contains("google_cloud_identity_group.deploy_shop_users") && e.contains("svc-iac-users@example.com"), "{}", e);
+        let (out, _) = emitted(&twice(" create_group = false"), &presets);
+        let groups: Vec<String> = out.manifest.of_type("google_cloud_identity_group").map(|r| r.address()).collect();
+        assert_eq!(groups, ["google_cloud_identity_group.svc_iac_users"]);
+        // the delegation's grant on its infrastructure project goes to the estate's own group
+        let grants = grants_to(&out.main_tf, "group:svc-iac-users@example.com");
+        assert!(grants.values().any(|deps| deps.iter().any(|d| d.starts_with("google_project_service.deploy_shop_"))), "{:?}", grants);
+    }
+
+    /// The Groups Admin role is asked for by the resources written: an estate whose only
+    /// group would be a delegation's, and whose entry leaves it to the directory, writes no
+    /// group and is not asked for it.
+    #[test]
+    fn groups_admin_is_needed_only_where_a_group_is_created() {
+        let without_own_group = |delegations: &str, tag: &str| {
+            let src = central(tag, delegations, "", "");
+            let start = src.find("google_cloud_identity_group {\n  svc_iac_users {").expect("the template's own group");
+            let end = start + src[start..].find("\n}\n").expect("the block's end") + 3;
+            format!("{}{}", &src[..start], &src[end..])
+        };
+        let groups_admin = |src: &str| {
+            let (manifest, _) = compile(src, &presets);
+            let (needs, _) = crate::prerequisites::needs_of(&manifest, false);
+            needs.iter().any(|n| n.roles.iter().any(|r| r.starts_with("Groups Admin")))
+        };
+        assert!(groups_admin(&without_own_group("{ name = \"shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" }", "ga-created")));
+        assert!(!groups_admin(&without_own_group(
+            "{ name = \"shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" create_group = false }",
+            "ga-directory"
+        )));
     }
 
     /// The interface folders the organization's estate publishes for `delegations` and

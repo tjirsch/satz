@@ -1,6 +1,6 @@
 # 0110 — the delegation base creates the estate account user group
 
-- **Status:** accepted
+- **Status:** accepted; amended by [ADR 0113](0113-a-delegation-s-group-may-be-the-directory-s.md) (an entry may leave its group to the directory, `create_group = false`)
 - **Date:** 2026-11-27
 - **Amends:** [0101](0101-a-delegation-is-two-packs-and-a-workload-estate-has-no-rights-check.md)
 

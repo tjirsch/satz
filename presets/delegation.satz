@@ -31,8 +31,9 @@
 // among its parent's folders, and that listing needs `resourcemanager.folders.list` on the
 // parent.
 //
-// THE ESTATE ACCOUNT USER GROUP. The group of the entry's `estate_account_user_group`
-// address is created, empty, in the customer's directory, labeled `deploy_<name>_users`.
+// THE ESTATE ACCOUNT USER GROUP. Unless the entry says `create_group = false`, the group of
+// the entry's `estate_account_user_group` address is created, empty, in the customer's
+// directory, labeled `deploy_<name>_users`.
 // Who is a member is decided in the directory: someone with directory rights adds the
 // workload team's people to it. Creating a group needs the Groups Admin role in the Google
 // admin console for the organization's estate account (`satz update-prerequisites` names
@@ -40,6 +41,13 @@
 // is taken over once, before the first apply that creates it:
 //   satz adopt <estate> --only google_cloud_identity_group --execute --import
 // which imports the group into the organization's state; its members stay as they are.
+//
+// A GROUP THE DIRECTORY OWNS. An entry with `create_group = false` creates no group: its
+// `estate_account_user_group` names a group someone else provisions — one synced into Cloud
+// Identity from another identity provider, for one — and the estate only grants to that
+// address. Google refuses a grant to a group that does not exist, so the group is provisioned
+// before the apply that adds the entry. The estate never changes the group, and removing the
+// entry leaves it in the directory.
 //
 // AN ENTRY THAT ASKS FOR MORE. `apis` and `billing_roles` are lists, and an entry that
 // states one states it whole: the six APIs below plus its own, `roles/billing.user` plus
@@ -56,13 +64,13 @@
 //
 // NO CLAIM. A delegation is an identity, not a control: this pack witnesses nothing.
 
-pack delegation version "2.3"
+pack delegation version "2.4"
 
 params {
-  // One entry per delegation, `{ name estate_account_user_group apis billing_roles }`:
-  // the name, the group that may act as the account, the APIs of its infrastructure
-  // project and its roles on the billing account (the defaults of the `entries` statement
-  // below when left out).
+  // One entry per delegation, `{ name estate_account_user_group apis billing_roles
+  // create_group }`: the name, the group that may act as the account, the APIs of its
+  // infrastructure project, its roles on the billing account and whether the estate creates
+  // the group (the defaults of the `entries` statement below when left out).
   delegations = []
   // What an account holds on the organization: the read a folder lookup needs.
   delegation_organization_roles = [
@@ -80,7 +88,7 @@ params {
 
 entries delegations {
   key      = "name"
-  fields   = ["name", "estate_account_user_group", "apis", "billing_roles"]
+  fields   = ["name", "estate_account_user_group", "apis", "billing_roles", "create_group"]
   patterns = { name = "[a-z][a-z0-9-]*" estate_account_user_group = "[^@: ]+@[^@: ]+" }
   defaults = {
     apis = [
@@ -92,16 +100,18 @@ entries delegations {
       "storage.googleapis.com",
     ]
     billing_roles = ["roles/billing.user"]
+    create_group  = true
   }
-  description = "A delegation: its name, the address of the group that may act as its account, which the delegation creates, the APIs of its infrastructure project and its roles on the billing account"
+  description = "A delegation: its name, the address of the group that may act as its account, the APIs of its infrastructure project, its roles on the billing account, and whether the delegation creates the group or the directory provides it"
 }
 
 // ---- per delegation: its estate account user group ----------------------------------------
 
 // The group whose members may act as the delegation's estate account. The organization's
-// estate account creates it, empty, and is no member of it.
+// estate account creates it, empty, and is no member of it — unless the entry says
+// `create_group = false` and the directory provides the group.
 google_cloud_identity_group {
-  each delegations by name as "deploy_{each.name}_users" {
+  each delegations by name as "deploy_{each.name}_users" when create_group {
     email        = each.estate_account_user_group
     display_name = "Estate account user group of the delegation {each.name}"
     description  = "Its members may act as svc-deploy-{each.name}, the estate account of the delegation {each.name}, and read its infrastructure project. Members are added in the directory."

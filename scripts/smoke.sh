@@ -533,6 +533,25 @@ grep -A1 '^output "delegated_folder"' "$fwi/shop-data/shop-data/satz/interface.s
 if command -v tofu >/dev/null 2>&1; then
   (cd tmp/fw/hcl && tofu init -backend=false -input=false -no-color >/dev/null && tofu validate -no-color >/dev/null) || fail "the delegated-folders estate does not validate"
 fi
+# an entry with `create_group = false` leaves its group to the directory: no group, the grants by address, none waits for a group
+sed 's|{ name = "rag" estate_account_user_group = "gcp-rag-admins@example.com" |&create_group = false |' tmp/fw-org.satz > tmp/fw-dirgroup.satz
+grep -q 'create_group = false' tmp/fw-dirgroup.satz || fail "the estate with a group the directory owns was not written"
+mkdir -p tmp/fw-dirgroup
+"$satz" --config "$ex" transpile "$PWD/tmp/fw-dirgroup.satz" --output "$PWD/tmp/fw-dirgroup/hcl" > tmp/fw-dirgroup.txt 2>&1 || fail "the estate with a group the directory owns does not transpile:\n$(cat tmp/fw-dirgroup.txt)"
+fdm=tmp/fw-dirgroup/hcl/main.tf
+grep -q '^resource "google_cloud_identity_group" "deploy_rag_users"' "$fdm" && fail "an entry with create_group = false created its group"
+grep -q 'deploy_rag_users' "$fdm" && fail "the HCL code names a group the estate does not create:\n$(grep -n 'deploy_rag_users' "$fdm")"
+grep -q '^resource "google_cloud_identity_group" "deploy_shop_users"' "$fdm" || fail "an entry without create_group did not create its group"
+python3 - "$fdm" <<'PY3' || fail "the grants to the directory's group are not three, or one waits for a group"
+import re, sys
+blocks = re.split(r"\n(?=resource )", open(sys.argv[1]).read())
+granted = [b for b in blocks if 'member = "group:gcp-rag-admins@example.com"' in re.sub(r" +", " ", b)]
+assert len(granted) == 3, len(granted)
+assert not any("google_cloud_identity_group." in b for b in granted), granted
+PY3
+if command -v tofu >/dev/null 2>&1; then
+  (cd tmp/fw-dirgroup/hcl && tofu init -backend=false -input=false -no-color >/dev/null && tofu validate -no-color >/dev/null) || fail "the estate with a group the directory owns does not validate"
+fi
 # a folder entry that names a delegation nobody declared is refused at the transpile
 sed 's|{ name = "rag-acme" delegation = "rag" }|{ name = "rag-acme" delegation = "ghost" }|' tmp/fw-org.satz > tmp/fw-ghost.satz
 fw_run tmp/fw-ghost.satz > tmp/fw-ghost.txt 2>&1 && fail "a folder for a delegation nobody declared transpiled"

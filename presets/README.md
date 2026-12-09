@@ -1348,7 +1348,7 @@ params {
 
 | list | key | fields |
 |---|---|---|
-| `delegations` | `name` | `name` (the delegation's name — lowercase letters, digits and `-`, starting with a letter), `estate_account_user_group` (the address of the estate account user group the pack creates, `<name>@<domain>`), `apis` (the APIs of its infrastructure project; the six below when left out), `billing_roles` (its roles on the billing account; `["roles/billing.user"]` when left out) |
+| `delegations` | `name` | `name` (the delegation's name — lowercase letters, digits and `-`, starting with a letter), `estate_account_user_group` (the address of the estate account user group, `<name>@<domain>`), `apis` (the APIs of its infrastructure project; the six below when left out), `billing_roles` (its roles on the billing account; `["roles/billing.user"]` when left out), `create_group` (whether the pack creates the group; `true` when left out, `false` for a group the directory provides) |
 
 The list's patterns hold the fields: a `name` outside `[a-z][a-z0-9-]*` and an
 `estate_account_user_group` that is not `<name>@<domain>` — `gcp-shop-admins`, or
@@ -1366,8 +1366,8 @@ billing account repeats the six APIs and adds `billingbudgets.googleapis.com`, a
 | `google_service_account.deploy_shop` | `svc-deploy-shop`, the account the workload's pipelines impersonate |
 | `google_storage_bucket.deploy_shop_state` | `{customer_shortname}-deploy-shop-state` in `default_region`, versioned, public access prevented; the account holds `roles/storage.objectAdmin` on it |
 | the account's grants | the entry's `billing_roles` on the billing account, `delegation_organization_roles` on the organization |
-| `google_cloud_identity_group.deploy_shop_users` | the estate account user group at the entry's `estate_account_user_group` address, in the customer's directory, created empty |
-| the group's grants | `roles/viewer` on the project; `delegation_group_roles` on the account alone; each waits for the group |
+| `google_cloud_identity_group.deploy_shop_users` | the estate account user group at the entry's `estate_account_user_group` address, in the customer's directory, created empty; not written when the entry says `create_group = false` |
+| the group's grants | `roles/viewer` on the project; `delegation_group_roles` on the account alone; each waits for the group the pack creates |
 
 **The estate account user group.** The organization's estate account creates it, empty, and is
 no member of it; who is a member is decided in the directory: someone with directory rights
@@ -1384,6 +1384,19 @@ satz adopt C0example.satz --only google_cloud_identity_group --execute --import
 ```
 
 which imports the group into the organization's state; its members stay as they are.
+
+**A group the directory owns.** An entry with `create_group = false` creates no group: the
+address names a group someone else provisions — one synced into Cloud Identity from another
+identity provider, for one — and the estate grants to it and never changes it; removing the
+entry leaves the group in the directory. Google refuses a grant to a group that does not
+exist, so the group is provisioned before the apply that adds the entry. No group is written,
+so `satz adopt` finds none to import, the check of two groups with one address does not
+count it, and `satz update-prerequisites` asks for Groups Admin only when some other
+resource of the estate is a group:
+
+```
+{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" create_group = false }
+```
 
 **The account's calls are billed to this project.** An API a call of the workload estate needs
 is asked for in the delegation's `apis`, wherever the resource lives; an API a resource

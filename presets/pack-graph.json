@@ -71,7 +71,7 @@
     },
     {
       "path": "presets/delegation.satz",
-      "version": "2.3",
+      "version": "2.4",
       "role": "pack",
       "gate": "use_delegation",
       "gate_declared_in": "presets/estate-map.satz",
