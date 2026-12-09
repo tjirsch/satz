@@ -1172,6 +1172,18 @@ there is no organization-level channel and no cross-project reference. N project
 channels pointing at the same mailbox, N×8 metrics and N×8 policies, and every new project
 needs the pack again; without it the project fails 2.5–2.12.
 
+**Resource type in the alert filters.** Monitoring refuses an alert condition on a
+log-based metric whose filter names no `resource.type`, and `satz transpile` refuses one
+with it (`alert-filter`). Each condition filter ends in `AND resource.type="<type>"`: the
+monitored resource type of the metric's log entries where Monitoring knows it, `global`
+otherwise — `global` for 2.5–2.9, `gcs_bucket` for 2.11, and two conditions joined by `OR`
+for 2.10 (`gce_network`, `global`) and 2.12 (`cloudsql_database`, `global`). A metric's
+types are the `monitoredResourceTypes` of its metric descriptor (Monitoring API,
+`metricDescriptors.get`). The metrics of 2.5, 2.6 and 2.12 report none, and a change of
+the kind each watches is the only proof that their policies fire; the preset header has
+the commands. The metric filters carry no such restriction: Prowler compares them
+verbatim.
+
 **Notes:** enable `monitoring.googleapis.com` (and `logging.googleapis.com`) in the target
 project's `project_service` list. The recipient group must exist in Cloud Identity before
 apply — Google accepts unverified email channels, but sends nothing to them. Filter

@@ -69,6 +69,9 @@ kinds! {
     WorkloadFolder => "workload-folder",
     /// a written attribute whose value the provider refuses by its shape
     AttributeShape => "attribute-shape",
+    /// an alert condition on a log-based metric whose filter restricts no `resource.type`,
+    /// which Monitoring refuses at apply
+    AlertFilter => "alert-filter",
     Prerequisites => "prerequisites",
     /// a pack whose gate is true and whose line is commented out or absent
     UnadoptedPack => "unadopted-pack",

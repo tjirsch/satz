@@ -60,6 +60,36 @@
 // prowler/providers/gcp/services/logging/logging_log_metric_filter_and_alert_for_*
 //
 // ---------------------------------------------------------------------------
+// RESOURCE TYPE IN THE ALERT FILTERS
+// ---------------------------------------------------------------------------
+// Monitoring refuses an alert condition on a log-based metric whose filter
+// names only the metric (Error 400: must specify a restriction on
+// "resource.type" in the filter), so every condition filter ends in
+// AND resource.type="<type>". A project-scoped log metric is written against
+// the monitored resource type of the log entry when Monitoring knows that
+// type, and against `global` otherwise:
+//
+//   2.5  project ownership    global
+//   2.6  audit configuration  global
+//   2.7  custom role          global
+//   2.8  firewall rule        global
+//   2.9  network route        global
+//   2.10 VPC network          gce_network and global, one condition each (OR)
+//   2.11 bucket IAM           gcs_bucket
+//   2.12 Cloud SQL instance   cloudsql_database and global, one condition each (OR)
+//
+// The types a metric is written against are the monitoredResourceTypes of its
+// metric descriptor (Monitoring API, metricDescriptors.get):
+// curl -H "Authorization: Bearer $(gcloud auth print-access-token)" "$URL"
+// URL=https://monitoring.googleapis.com/v3/projects/<p>/metricDescriptors/logging.googleapis.com%2Fuser%2F<metric-name>
+// The metric filters of 2.5, 2.6 and 2.12 name no resource.type and their
+// descriptors report no monitoredResourceTypes, so their types follow the
+// rule above rather than Google's answer; a type that matches nothing keeps
+// the policy silent. The end-to-end test below is the only proof that those
+// three fire. The metric filters themselves stay as they are: Prowler compares
+// them verbatim.
+//
+// ---------------------------------------------------------------------------
 // PREREQUISITES
 // ---------------------------------------------------------------------------
 // - logging.googleapis.com and monitoring.googleapis.com enabled in the
@@ -79,8 +109,11 @@
 // gcloud iam roles create cis_probe --project=<p> --permissions=storage.buckets.get --stage=GA
 // gcloud iam roles delete cis_probe --project=<p>
 // # expect an alert from the 2.7 policy within ~5 minutes
+// A change of the same kind is the only proof that the 2.5, 2.6 and 2.12
+// policies fire: an owner grant, an audit configuration change, an update of a
+// Cloud SQL instance.
 
-pack project_cis_log_alerts version "1.1"
+pack project_cis_log_alerts version "1.2"
 
 params {
   cis_alert_project      = "{infra_project_name}"
@@ -219,7 +252,7 @@ google_monitoring_alert_policy {
       {
         display_name = "Project ownership assignment changed"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_5_project_ownership.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_5_project_ownership.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -245,7 +278,7 @@ google_monitoring_alert_policy {
       {
         display_name = "Audit configuration changed"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_6_audit_config.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_6_audit_config.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -271,7 +304,7 @@ google_monitoring_alert_policy {
       {
         display_name = "Custom role created, updated or deleted"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_7_custom_role.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_7_custom_role.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -297,7 +330,7 @@ google_monitoring_alert_policy {
       {
         display_name = "Firewall rule changed"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_8_firewall_rule.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_8_firewall_rule.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -323,7 +356,7 @@ google_monitoring_alert_policy {
       {
         display_name = "Network route changed"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_9_network_route.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_9_network_route.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -347,9 +380,25 @@ google_monitoring_alert_policy {
     ]
     conditions = [
       {
-        display_name = "VPC network changed"
+        display_name = "VPC network changed (gce_network)"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_10_network.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_10_network.name}}\" AND resource.type=\"gce_network\""
+          comparison      = "COMPARISON_GT"
+          threshold_value = 0
+          duration        = "0s"
+          aggregations = [
+            {
+              alignment_period     = cis_alert_window
+              per_series_aligner   = "ALIGN_COUNT"
+              cross_series_reducer = "REDUCE_SUM"
+            },
+          ]
+        }
+      },
+      {
+        display_name = "VPC network changed (global)"
+        condition_threshold {
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_10_network.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -375,7 +424,7 @@ google_monitoring_alert_policy {
       {
         display_name = "Bucket IAM permissions changed"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_11_bucket_permission.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_11_bucket_permission.name}}\" AND resource.type=\"gcs_bucket\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"
@@ -399,9 +448,25 @@ google_monitoring_alert_policy {
     ]
     conditions = [
       {
-        display_name = "Cloud SQL instance configuration changed"
+        display_name = "Cloud SQL instance configuration changed (cloudsql_database)"
         condition_threshold {
-          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_12_sql_instance.name}}\""
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_12_sql_instance.name}}\" AND resource.type=\"cloudsql_database\""
+          comparison      = "COMPARISON_GT"
+          threshold_value = 0
+          duration        = "0s"
+          aggregations = [
+            {
+              alignment_period     = cis_alert_window
+              per_series_aligner   = "ALIGN_COUNT"
+              cross_series_reducer = "REDUCE_SUM"
+            },
+          ]
+        }
+      },
+      {
+        display_name = "Cloud SQL instance configuration changed (global)"
+        condition_threshold {
+          filter          = "metric.type=\"logging.googleapis.com/user/${{google_logging_metric.cis_2_12_sql_instance.name}}\" AND resource.type=\"global\""
           comparison      = "COMPARISON_GT"
           threshold_value = 0
           duration        = "0s"

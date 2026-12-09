@@ -1,0 +1,330 @@
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        alignment_period = "300s"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+        per_series_aligner = "ALIGN_COUNT"
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      aggregations {
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      comparison = "COMPARISON_GT"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      duration = "0s"
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_10_network.name}\" AND resource.type=\"gce_network\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_10_network.name}\" AND resource.type=\"global\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_11_bucket_permission.name}\" AND resource.type=\"gcs_bucket\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_12_sql_instance.name}\" AND resource.type=\"cloudsql_database\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_12_sql_instance.name}\" AND resource.type=\"global\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_5_project_ownership.name}\" AND resource.type=\"global\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_6_audit_config.name}\" AND resource.type=\"global\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_7_custom_role.name}\" AND resource.type=\"global\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_8_firewall_rule.name}\" AND resource.type=\"global\""
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.cis_2_9_network_route.name}\" AND resource.type=\"global\""
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      threshold_value = 0
+      }
+      }
+      }
+      }
+      }
+      }
+      }
+      }
+      }
+      }
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "${google_monitoring_notification_channel.cis_security_alerts.id}"
+    "email_address" = "gcp-security@example.com"
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    condition_threshold {
+    display_name = "Audit configuration changed"
+    display_name = "Bucket IAM permissions changed"
+    display_name = "Cloud SQL instance configuration changed (cloudsql_database)"
+    display_name = "Cloud SQL instance configuration changed (global)"
+    display_name = "Custom role created, updated or deleted"
+    display_name = "Firewall rule changed"
+    display_name = "Network route changed"
+    display_name = "Project ownership assignment changed"
+    display_name = "VPC network changed (gce_network)"
+    display_name = "VPC network changed (global)"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    metric_kind = "DELTA"
+    unit = "1"
+    unit = "1"
+    unit = "1"
+    unit = "1"
+    unit = "1"
+    unit = "1"
+    unit = "1"
+    unit = "1"
+    value_type = "INT64"
+    value_type = "INT64"
+    value_type = "INT64"
+    value_type = "INT64"
+    value_type = "INT64"
+    value_type = "INT64"
+    value_type = "INT64"
+    value_type = "INT64"
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+  ]
+  ]
+  ]
+  ]
+  ]
+  ]
+  ]
+  ]
+  combiner = "OR"
+  combiner = "OR"
+  combiner = "OR"
+  combiner = "OR"
+  combiner = "OR"
+  combiner = "OR"
+  combiner = "OR"
+  combiner = "OR"
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  conditions {
+  description = "CIS 2.10 — VPC network changed"
+  description = "CIS 2.11 — Cloud Storage IAM permissions changed"
+  description = "CIS 2.12 — Cloud SQL instance configuration changed"
+  description = "CIS 2.5 — project ownership assignments changed"
+  description = "CIS 2.6 — audit configuration changed"
+  description = "CIS 2.7 — custom role created, updated or deleted"
+  description = "CIS 2.8 — VPC firewall rule changed"
+  description = "CIS 2.9 — VPC network route changed"
+  display_name = "CIS 2.10 — VPC network changes"
+  display_name = "CIS 2.11 — Cloud Storage IAM permission changes"
+  display_name = "CIS 2.12 — Cloud SQL instance configuration changes"
+  display_name = "CIS 2.5 — Project ownership changes"
+  display_name = "CIS 2.6 — Audit configuration changes"
+  display_name = "CIS 2.7 — Custom role changes"
+  display_name = "CIS 2.8 — VPC firewall rule changes"
+  display_name = "CIS 2.9 — VPC network route changes"
+  display_name = "CIS Security Alerts"
+  filter = "(protoPayload.serviceName=\"cloudresourcemanager.googleapis.com\") AND (ProjectOwnership OR projectOwnerInvitee) OR (protoPayload.serviceData.policyDelta.bindingDeltas.action=\"REMOVE\" AND protoPayload.serviceData.policyDelta.bindingDeltas.role=\"roles/owner\") OR (protoPayload.serviceData.policyDelta.bindingDeltas.action=\"ADD\" AND protoPayload.serviceData.policyDelta.bindingDeltas.role=\"roles/owner\")"
+  filter = "protoPayload.methodName=\"SetIamPolicy\" AND protoPayload.serviceData.policyDelta.auditConfigDeltas:*"
+  filter = "protoPayload.methodName=\"cloudsql.instances.update\""
+  filter = "resource.type=\"gce_firewall_rule\" AND (protoPayload.methodName:\"compute.firewalls.patch\" OR protoPayload.methodName:\"compute.firewalls.insert\" OR protoPayload.methodName:\"compute.firewalls.delete\")"
+  filter = "resource.type=\"gce_network\" AND (protoPayload.methodName:\"compute.networks.insert\" OR protoPayload.methodName:\"compute.networks.patch\" OR protoPayload.methodName:\"compute.networks.delete\" OR protoPayload.methodName:\"compute.networks.removePeering\" OR protoPayload.methodName:\"compute.networks.addPeering\")"
+  filter = "resource.type=\"gce_route\" AND (protoPayload.methodName:\"compute.routes.delete\" OR protoPayload.methodName:\"compute.routes.insert\")"
+  filter = "resource.type=\"gcs_bucket\" AND protoPayload.methodName=\"storage.setIamPermissions\""
+  filter = "resource.type=\"iam_role\" AND (protoPayload.methodName=\"google.iam.admin.v1.CreateRole\" OR protoPayload.methodName=\"google.iam.admin.v1.DeleteRole\" OR protoPayload.methodName=\"google.iam.admin.v1.UpdateRole\")"
+  labels = {
+  metric_descriptor {
+  metric_descriptor {
+  metric_descriptor {
+  metric_descriptor {
+  metric_descriptor {
+  metric_descriptor {
+  metric_descriptor {
+  metric_descriptor {
+  name = "cis-2-10-network-changes"
+  name = "cis-2-11-bucket-permission-changes"
+  name = "cis-2-12-sql-instance-changes"
+  name = "cis-2-5-project-ownership-changes"
+  name = "cis-2-6-audit-config-changes"
+  name = "cis-2-7-custom-role-changes"
+  name = "cis-2-8-firewall-rule-changes"
+  name = "cis-2-9-network-route-changes"
+  notification_channels = [
+  notification_channels = [
+  notification_channels = [
+  notification_channels = [
+  notification_channels = [
+  notification_channels = [
+  notification_channels = [
+  notification_channels = [
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  project = "acme-infra-001"
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  provider = google.google
+  type = "email"
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+resource "google_logging_metric" "cis_2_10_network" {
+resource "google_logging_metric" "cis_2_11_bucket_permission" {
+resource "google_logging_metric" "cis_2_12_sql_instance" {
+resource "google_logging_metric" "cis_2_5_project_ownership" {
+resource "google_logging_metric" "cis_2_6_audit_config" {
+resource "google_logging_metric" "cis_2_7_custom_role" {
+resource "google_logging_metric" "cis_2_8_firewall_rule" {
+resource "google_logging_metric" "cis_2_9_network_route" {
+resource "google_monitoring_alert_policy" "cis_2_10_network" {
+resource "google_monitoring_alert_policy" "cis_2_11_bucket_permission" {
+resource "google_monitoring_alert_policy" "cis_2_12_sql_instance" {
+resource "google_monitoring_alert_policy" "cis_2_5_project_ownership" {
+resource "google_monitoring_alert_policy" "cis_2_6_audit_config" {
+resource "google_monitoring_alert_policy" "cis_2_7_custom_role" {
+resource "google_monitoring_alert_policy" "cis_2_8_firewall_rule" {
+resource "google_monitoring_alert_policy" "cis_2_9_network_route" {
+resource "google_monitoring_notification_channel" "cis_security_alerts" {
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+---tfvars---
+billing-account-infra = "012345-6789AB-CDEF01"
+cis-alert-channel-name = "CIS Security Alerts"
+cis-alert-email-local = "gcp-security"
+cis-alert-project = "acme-infra-001"
+cis-alert-window = "300s"
+customer-domain = "example.com"
+customer-id = "C0example"
+customer-organization-id = "123456789012"
+customer-shortname = "acme"
+default-region = "europe-west3"
+infra-project-name = "acme-infra-001"
+---imports---

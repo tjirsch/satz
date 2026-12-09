@@ -3258,6 +3258,7 @@ pub(crate) fn compile_tail(
     missing_required_findings(&out.missing_required, level, &mut f);
     unscoped_findings(&out.unscoped, &mut f);
     wrong_shape_findings(&out.wrong_shapes, &fe.env, level, &mut f);
+    alert_filter_findings(&out.unrestricted_alert_filters, &mut f);
     // a mode with no backend is already the message at its line; the providers are not
     // written without one. The prerequisite check reads the text built from the judged
     // values: it names the project each provider bills its calls to. The file on disk is
@@ -3597,6 +3598,25 @@ fn unscoped_findings(unscoped: &[crate::emitter::Unscoped], f: &mut Vec<crate::f
             scope => format!("{}: declared outside a {} and sets no `{}`", u.address, scope, scope),
         };
         let mut finding = Finding::new(Severity::Warning, Kind::MissingScope, text);
+        if let Some((fl, l)) = &u.origin {
+            finding = finding.located(fl.clone(), *l);
+        }
+        f.push(finding);
+    }
+}
+
+/// An alert condition Monitoring refuses at apply: an error at every validation level,
+/// because the plan passes it and the apply fails on it, after the metrics it reads are
+/// created. The message names the policy, the condition and the metric, and the edit.
+fn alert_filter_findings(unrestricted: &[crate::emitter::UnrestrictedAlertFilter], f: &mut Vec<crate::findings::Finding>) {
+    use crate::findings::{Finding, Kind, Severity};
+    for u in unrestricted {
+        let text = format!(
+            "{}: the filter of condition {} names the log-based metric `{}` and no `resource.type` — Monitoring refuses it at apply (Error 400); \
+             end the filter in ` AND resource.type=\\\"<type>\\\"`, the monitored resource type of the metric's log entries, or `global` where Monitoring knows none",
+            u.address, u.condition, u.metric
+        );
+        let mut finding = Finding::new(Severity::Error, Kind::AlertFilter, text).about(u.address.clone()).in_group("alert filters Monitoring refuses");
         if let Some((fl, l)) = &u.origin {
             finding = finding.located(fl.clone(), *l);
         }
@@ -6643,6 +6663,8 @@ mod corpus {
         // notification_channels).
         ctx.registry = Some(&reg);
         let mut out = crate::emitter::emit(&folded, &ctx).unwrap_or_else(|e| panic!("{}: write failed: {}", name, e));
+        // an alert condition Monitoring refuses at apply is no snapshot to keep
+        assert!(out.unrestricted_alert_filters.is_empty(), "{}: alert filters with no resource.type: {:?}", name, out.unrestricted_alert_filters);
         if !fe.interface_files.is_empty() {
             out.interface_tf = crate::emitter::interface_tf(&locals, &fe.interface_files).unwrap_or_else(|e| panic!("{}: interface.tf: {}", name, e));
             let findings = crate::consumer::check_project(&out.manifest, &fe.interface_files);
@@ -9588,6 +9610,43 @@ action "step" {
         let cfg = parse_tool_config(Path::new("/nonexistent/config.toml")).unwrap();
         let graph = crate::pack_graph::Shipped::Graph(crate::template::tests::shipped(), Path::new(env!("CARGO_MANIFEST_DIR")).join("presets"));
         compile_tail(&fe, &resolver, &reg, &cfg, &graph, &presets_dir(), level, Path::new("tail.satz"), "tail.satz", src)
+    }
+
+    /// The per-project CIS alert pack, read from the library, or `edit`ed: the shipped pack
+    /// passes, and a condition whose filter loses its `resource.type` is refused at every
+    /// validation level, naming the policy, the condition and the metric — Monitoring
+    /// refuses it at apply, after the plan passed.
+    #[test]
+    fn an_alert_filter_on_a_log_metric_without_a_resource_type_is_refused() {
+        const PACK: &str = "presets/monitoring/project-cis-log-alerts.satz";
+        let src = "estate e\n\nparams {\n  customer_organization_id = \"123456789012\"\n  customer_id              = \"C0example\"\n  customer_domain          = \"example.com\"\n  customer_shortname       = \"acme\"\n  billing_account_infra    = \"012345-6789AB-CDEF01\"\n  default_region           = \"europe-west3\"\n  infra_project_name       = \"acme-infra-001\"\n}\n\nterraform {\n  backend {\n    local { path = \"terraform.tfstate\" }\n  }\n}\n\nuse \"presets/monitoring/project-cis-log-alerts.satz\"\n";
+        let shipped = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(PACK)).unwrap();
+        let run = |pack: &str, level: &str| {
+            let reg = super::corpus::registry();
+            let resolver = EstateResolver { registry: &reg };
+            let pack = pack.to_string();
+            let fe = satz_core::pipeline::compile_estate("tail.satz", src, &resolver, &|p| if p == PACK { Ok(pack.clone()) } else { Err(format!("no {}", p)) })
+                .unwrap_or_else(|e| panic!("front-end failed: {}", e));
+            let cfg = parse_tool_config(Path::new("/nonexistent/config.toml")).unwrap();
+            let graph = crate::pack_graph::Shipped::Graph(crate::template::tests::shipped(), Path::new(env!("CARGO_MANIFEST_DIR")).join("presets"));
+            compile_tail(&fe, &resolver, &reg, &cfg, &graph, &presets_dir(), level, Path::new("tail.satz"), "tail.satz", src).findings
+        };
+        let alerts = |findings: Vec<crate::findings::Finding>| findings.into_iter().filter(|f| f.kind == Kind::AlertFilter).collect::<Vec<_>>();
+        assert!(alerts(run(&shipped, "warn")).is_empty(), "the shipped pack pins resource.type on every condition");
+        let pinned = "cis_2_5_project_ownership.name}}\\\" AND resource.type=\\\"global\\\"\"";
+        assert_eq!(shipped.matches(pinned).count(), 1, "the 2.5 condition's filter as the pack writes it");
+        let bare = shipped.replace(pinned, "cis_2_5_project_ownership.name}}\\\"\"");
+        for level in ["warn", "error", "none"] {
+            let found = alerts(run(&bare, level));
+            assert_eq!(found.len(), 1, "level {}: {:?}", level, found);
+            let f = &found[0];
+            assert_eq!(f.severity, Severity::Error, "level {}", level);
+            assert_eq!(f.subject.as_deref(), Some("google_monitoring_alert_policy.cis_2_5_project_ownership"));
+            for part in ["\"Project ownership assignment changed\"", "logging.googleapis.com/user/${google_logging_metric.cis_2_5_project_ownership.name}", "resource.type"] {
+                assert!(f.message.contains(part), "{} not in: {}", part, f.message);
+            }
+            assert_eq!(f.file.as_deref(), Some(PACK));
+        }
     }
 
     fn line_of(needle: &str) -> u32 {
