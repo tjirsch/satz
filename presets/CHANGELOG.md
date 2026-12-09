@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.128.0
 
 **An alert condition on a log-based metric whose filter restricts no `resource.type` is
 refused.** Monitoring refuses such a condition at apply (`Error 400: … must specify a
