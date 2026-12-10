@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.130.0
 
 **A question the transpile reads that is not answered refuses the transpile.** A param
 every file declares `none`, asked by a question that applies and bound by nothing, was read
