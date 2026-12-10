@@ -268,8 +268,10 @@ pub(crate) fn remove(estate: &Path, tool: &ToolConfig, runtime: &ToolConfig, lis
     Ok(EntryRemoved { estate: estate.display().to_string(), list: list.to_string(), key: key.to_string(), entry, entries })
 }
 
+/// The estate's transpile, its open questions read as the empty value: an entry is added
+/// to an estate that is still being answered.
 fn compile(estate: &Path, tool: &ToolConfig, runtime: &ToolConfig) -> Result<crate::PipelineBOut, String> {
-    crate::pipeline_b_compile(estate, tool, runtime, crate::PrerequisiteFindings::Report, crate::FindingsOutput::Silent).map_err(|e| e.to_string())
+    crate::pipeline_b_compile(estate, tool, &crate::leaving_questions_open(runtime), crate::PrerequisiteFindings::Report, crate::FindingsOutput::Silent).map_err(|e| e.to_string())
 }
 
 /// The `entries` statement of `list`, or the refusal that names the lists there are.

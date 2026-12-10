@@ -314,7 +314,12 @@ the pack's default is an answer, written as the default. Unanswered questions ca
 declared `none` (a customer id, a billing account): those need the human's value. `""` and
 `[]` are values, offered and bound like any other; an estate's `p = none` binds nothing.
 A param declared `none` that nothing binds and nothing asks stops the transpile at its
-read, naming every file that declares it — bind it in the estate's `params {}`. Each
+read, naming every file that declares it — bind it in the estate's `params {}`. One a
+question asks stops it too while the question is not answered: one error per such question
+the transpile reads, at the question, `question <param> is not answered: "<prompt>"` —
+answer it through `satz_interview` (or the human in satz-studio's Decisions view), never by
+guessing. `satz_questions` and `satz_interview` work on such an estate; `satz_transpile_check`
+reports these errors until the questions are answered. Each
 question's `shape` is the shape to answer in: a param no file gives a value takes it from
 where the packs read it (a set attribute is a `list`), so answer a `list` with a list —
 one string is written as a list of one. **Every question must be answered before

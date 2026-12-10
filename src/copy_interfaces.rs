@@ -351,7 +351,7 @@ pub(crate) fn run(estate: &Path, from: &Path, report_only: bool, tool: &ToolConf
     // the check, before anything is written: the estate transpiled with each folder it reads
     // taken from the organization's outgoing half
     let redirect = read.keys().map(|f| Ok((lexical(&incoming.join(f))?, src.outgoing.join(f)))).collect::<std::io::Result<Vec<_>>>()?;
-    let (transpiles, findings) = crate::check_redirected(estate, tool, rc, redirect)?;
+    let (transpiles, findings) = crate::check_redirected(estate, tool, &crate::leaving_questions_open(rc), redirect)?;
     let mut report = CopyReport {
         estate: estate.display().to_string(),
         from: src.outgoing.display().to_string(),

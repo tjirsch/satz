@@ -1,9 +1,9 @@
 # 0106 — `none` declares a param without a value, and agrees with one default
 
-- **Status:** accepted
+- **Status:** accepted; amended by [ADR 0114](0114-an-unanswered-question-the-transpile-reads-refuses-it.md) (a transpile that reads an unanswered question refuses)
 - **Date:** 2026-11-25
 - **Amends:** [ADR 0104](0104-two-packs-declaring-one-param-must-agree.md) (which declarations agree)
-- **Amended by:** [ADR 0108](0108-a-none-param-takes-its-shape-from-where-it-is-read.md) (the `shape` of a `none` param is read from where it is read), [ADR 0109](0109-a-named-use-is-a-pack-used-under-a-name-with-params-of-its-own.md) (a `none` param blocks per named use)
+- **Amended by:** [ADR 0108](0108-a-none-param-takes-its-shape-from-where-it-is-read.md) (the `shape` of a `none` param is read from where it is read), [ADR 0109](0109-a-named-use-is-a-pack-used-under-a-name-with-params-of-its-own.md) (a `none` param blocks per named use), [ADR 0114](0114-an-unanswered-question-the-transpile-reads-refuses-it.md) (a read of one a question asks refuses the transpile at the question; the plain transpile no longer reads it as empty)
 
 ## Context
 
@@ -66,7 +66,8 @@ anywhere else, `none` is a bare name, and no param carries it.
   `transpile --plan` warns, `transpile --apply` and `bootstrap` refuse, and the plain
   transpile reads it as the empty value — `""` where it is the whole value, nothing inside
   a text, a false condition, an empty list — which is what it wrote for a blocking `""`
-  before. A param with no value is never in `variables.tf` or `terraform.tfvars`.
+  before. ADR 0114 replaces this last part: a transpile that reads it refuses, at the
+  question. A param with no value is never in `variables.tf` or `terraform.tfvars`.
 - **An estate's `none`** is allowed and binds nothing: the packs' default applies, and the
   question stays open. It is what `satz init` writes for a value it could not derive — the
   line is there to edit, and nothing reads it as an answer. Refusing it was the other

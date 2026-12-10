@@ -764,6 +764,10 @@ pub(crate) fn hinted(
     src: &str,
     level: &str,
 ) -> PipelineError {
+    // an unanswered question is no param a pack that is off would declare
+    if !e.unanswered.is_empty() {
+        return e;
+    }
     let hints = match graph {
         crate::pack_graph::Shipped::Graph(g, dir) => front_end_hints(g, dir, label, estate_arg, src, level),
         _ => Vec::new(),
@@ -1509,10 +1513,11 @@ fn refuse_named_line(s: &Scan, graph: &PackGraph, nodes: &[&Node], command: &str
 }
 
 /// The estate written, transpiled, and restored when the transpile refuses: an edit that
-/// leaves the estate broken is never left behind (ADR 0023's rule).
+/// leaves the estate broken is never left behind (ADR 0023's rule). A question still open
+/// is no break: a pack switched on brings questions the interview asks next.
 fn write_proven(estate: &Path, before: &str, after: &str, tool: &ToolConfig, runtime: &ToolConfig) -> Result<(), BoxErr> {
     crate::fsx::write_edited_satz(estate, before, after)?;
-    if let Err(e) = crate::pipeline_b_compile(estate, tool, runtime, crate::PrerequisiteFindings::Quiet, crate::FindingsOutput::Silent) {
+    if let Err(e) = crate::pipeline_b_compile(estate, tool, &crate::leaving_questions_open(runtime), crate::PrerequisiteFindings::Quiet, crate::FindingsOutput::Silent) {
         return Err(match crate::fsx::write_verbatim(estate, before) {
             Ok(()) => format!("the edited estate does not transpile — {} restored:\n{}", estate.display(), e).into(),
             Err(w) => format!("the edited estate does not transpile ({}) — and restoring {} failed: {}", e, estate.display(), w).into(),
@@ -1929,7 +1934,7 @@ mod tests {
         let shipped = crate::pack_graph::Shipped::Graph(graph(), dir);
         let head = HEAD.replace("x = 1", "use_billing_permissions = true\n  security_model_s1 = false\n  security_model_s2 = false");
         let src = format!("{}use \"presets/billing-account-permissions.satz\" when use_billing_permissions\n", head);
-        let err = || PipelineError { file: "e.satz".to_string(), line: 42, msg: "unknown param `iac_admins_group`".to_string() };
+        let err = || PipelineError { file: "e.satz".to_string(), line: 42, msg: "unknown param `iac_admins_group`".to_string(), unanswered: Vec::new() };
         let h = hinted(err(), &shipped, "e.satz", "e.satz", &src, "warn");
         assert_eq!((h.file.as_str(), h.line), ("e.satz", 42));
         assert!(h.msg.starts_with("unknown param `iac_admins_group` — the pack graph: "), "{}", h.msg);

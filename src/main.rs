@@ -1465,6 +1465,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return transpile_as_json(&input_path, &input, output.as_deref(), check, &tool_config, &runtime_config);
             }
+            if apply {
+                // An apply refuses an estate with open questions, and says which — every
+                // one, read by the transpile or not — before the transpile, which names only
+                // the ones it reads: the refusal that names them all is the one to read.
+                if let Err(e) = crate::questions::require_complete(&input_path, &runtime_config, "apply") {
+                    return Err(e.into());
+                }
+            }
             let out = pipeline_b_generate(&input_path, &tool_config, &runtime_config)?;
             if print_variables {
                 println!("{}", out.tfvars);
@@ -1475,13 +1483,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     input_path.display()
                 );
                 return Ok(());
-            }
-            if apply {
-                // An apply refuses an estate with open questions, and says which, before
-                // anything is written: the refusal that names them is the one to read.
-                if let Err(e) = crate::questions::require_complete(&input_path, &runtime_config, "apply") {
-                    return Err(e.into());
-                }
             }
             let base_output_path = hcl_target(output.as_deref(), &runtime_config);
             for p in write_hcl(&out, &base_output_path, Path::new(&runtime_config.interfaces_dir), &input)? {
@@ -1767,6 +1768,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             // first project creates it, and the run writes the id into the estate, so that
             // one question stands open here and every other must be answered.
             let left_open: &[&str] = if greenfield { &[crate::questions::ORGANIZATION_ID] } else { &[] };
+            // the transpile below reads that one as the empty value rather than refusing it
+            let mut runtime_config = runtime_config;
+            runtime_config.left_open = satz_core::pipeline::LeftOpen::These(left_open.iter().map(|q| q.to_string()).collect());
             match crate::questions::require_complete_but(&config_path, &runtime_config, "bootstrap", left_open) {
                 Ok(()) => {}
                 Err(e) => {
@@ -2903,11 +2907,21 @@ pub(crate) fn pack_estate(estate: &Path, runtime_config: &ToolConfig) -> Result<
     let resolver = EstateResolver { registry: &registry };
     let src = fsx::read_to_string(estate).map_err(|e| format!("{}: {}", estate.display(), e))?;
     let loader = use_loader(estate, runtime_config, &[]);
-    let fe = satz_core::pipeline::compile_estate_bound(&estate.to_string_lossy(), &src, &[], &runtime_config.inputs, &resolver, &loader)
+    let fe = satz_core::pipeline::compile_estate_bound(&estate.to_string_lossy(), &src, &[], &runtime_config.inputs, &runtime_config.left_open, &resolver, &loader)
         .map_err(|e| format!("{}:{}: {} — the packs are matched against the interface folders this estate uses, and its transpile stops here", e.file, e.line, e.msg))?;
     let bound = satz_core::satz::parse(&src).map_err(|e| format!("{}:{}: {}", estate.display(), e.line, e.msg))?.params.into_iter().map(|(name, _, _)| name).collect();
     let uses = crate::preset_lines::scan(&src).uses.into_iter().filter(|l| !l.commented && l.blocks.is_empty()).map(|l| (l.written, l.named)).collect();
     Ok(crate::workload_packs::Estate { path: estate.to_path_buf(), bound, interfaces: fe.interface_files, uses })
+}
+
+/// `runtime` for a transpile that judges an edit, or compares two transpiles, on an estate
+/// that may still be being answered: every unanswered question it reads is read as the
+/// empty value rather than refused. What it judges is the edit; the questions are the
+/// interview's, and the transpile that writes the HCL code refuses them.
+pub(crate) fn leaving_questions_open(runtime: &ToolConfig) -> ToolConfig {
+    let mut runtime = runtime.clone();
+    runtime.left_open = satz_core::pipeline::LeftOpen::Every;
+    runtime
 }
 
 /// The transpile every command runs: its messages reported in full, and printed.
@@ -2964,7 +2978,7 @@ fn pipeline_b_compile_using(
     let src = fsx::read_to_string(input_path)?;
     let loader = use_loader(input_path, runtime_config, redirect);
     let graph = crate::pack_graph::shipped(Path::new(&runtime_config.presets_dir));
-    let fe = match satz_core::pipeline::compile_estate_bound(&input_path.to_string_lossy(), &src, extra_uses, &runtime_config.inputs, &resolver, &loader) {
+    let fe = match satz_core::pipeline::compile_estate_bound(&input_path.to_string_lossy(), &src, extra_uses, &runtime_config.inputs, &runtime_config.left_open, &resolver, &loader) {
         Ok(fe) => fe,
         // An `unknown param` is most often a pack whose provider is off: the pack graph
         // names it beside the parser's error, inside the typed error so the location
@@ -2980,7 +2994,7 @@ fn pipeline_b_compile_using(
                 &src,
                 &runtime_config.validation_level,
             );
-            let mut refusal = crate::findings::CompileRefusal::front_end(hinted);
+            let mut refusal = crate::findings::CompileRefusal::front_end(hinted, &estate_as_typed(input_path, runtime_config));
             refusal.findings = refusal.findings.into_iter().map(|f| estate_relative_file(f, runtime_config.dir.as_deref())).collect();
             return Err(Box::new(refusal));
         }
@@ -5648,7 +5662,7 @@ pub(crate) fn transpile_sorted_b(
     runtime_config: &ToolConfig,
     prerequisites: PrerequisiteFindings,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let out = pipeline_b_compile(input, tool_config, runtime_config, prerequisites, FindingsOutput::Stderr)?;
+    let out = pipeline_b_compile(input, tool_config, &leaving_questions_open(runtime_config), prerequisites, FindingsOutput::Stderr)?;
     fn sorted(s: &str) -> String {
         let mut lines: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
         lines.sort_unstable();

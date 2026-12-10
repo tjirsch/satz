@@ -108,17 +108,128 @@ pub struct PipelineError {
     pub file: String,
     pub line: usize,
     pub msg: String,
+    /// The questions the transpile reads and the estate has not answered, when that is
+    /// what it refuses: each is its own error, at its question, and the first is this one.
+    pub unanswered: Vec<UnansweredQuestion>,
+}
+
+impl PipelineError {
+    /// Every error this one is, each with its file and line: itself, or each unanswered
+    /// question with the command that answers it for the estate as `estate` names it.
+    pub fn errors(&self, estate: &str) -> Vec<(String, usize, String)> {
+        if self.unanswered.is_empty() {
+            return vec![(self.file.clone(), self.line, self.msg.clone())];
+        }
+        self.unanswered.iter().map(|q| (q.file.clone(), q.line, q.message(estate))).collect()
+    }
 }
 
 impl std::fmt::Display for PipelineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}: {}", self.file, self.line, self.msg)
+        if self.unanswered.is_empty() {
+            return write!(f, "{}:{}: {}", self.file, self.line, self.msg);
+        }
+        let lines: Vec<String> = self.unanswered.iter().map(|q| format!("{}:{}: {}", q.file, q.line, q.message(&q.estate))).collect();
+        f.write_str(&lines.join("\n"))
     }
 }
 impl std::error::Error for PipelineError {}
 
 fn perr<T>(file: &str, line: usize, msg: impl Into<String>) -> Result<T, PipelineError> {
-    Err(PipelineError { file: file.to_string(), line, msg: msg.into() })
+    Err(PipelineError { file: file.to_string(), line, msg: msg.into(), unanswered: Vec::new() })
+}
+
+/// A question that applies, asks a param no file gives a value, and is not answered, while
+/// the transpile reads that param: the transpile stops before anything is checked against
+/// the value it would have read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnansweredQuestion {
+    /// the param as the estate binds it: `web.vm_zone` for a named use's
+    pub param: String,
+    /// the question: its file and line, and its prompt
+    pub file: String,
+    pub line: usize,
+    pub prompt: String,
+    /// the first read of the param
+    pub read_file: String,
+    pub read_line: usize,
+    /// the estate as the transpile was given it
+    pub estate: String,
+}
+
+impl UnansweredQuestion {
+    /// The error, with the command that answers it for the estate as `estate` names it.
+    pub fn message(&self, estate: &str) -> String {
+        format!(
+            "question `{}` is not answered: \"{}\" — the transpile reads it ({}:{}) and no file gives it a value. `satz interview {}` asks it, so does satz-studio's Decisions view; or bind it in the estate's `params {{ … }}`",
+            self.param, self.prompt, self.read_file, self.read_line, estate
+        )
+    }
+}
+
+/// The unanswered questions a transpile reads as the empty value instead of refusing them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum LeftOpen {
+    /// none: every one the transpile reads refuses it
+    #[default]
+    Nothing,
+    /// these params' questions: the command answers them itself (`bootstrap --greenfield`
+    /// writes the organization's id)
+    These(Vec<String>),
+    /// every one: a transpile that proves an edit, or compares two, on an estate that is
+    /// still being answered — what it judges is the edit, and the questions stay the
+    /// interview's
+    Every,
+}
+
+impl LeftOpen {
+    fn leaves(&self, param: &str) -> bool {
+        match self {
+            LeftOpen::Nothing => false,
+            LeftOpen::These(params) => params.iter().any(|p| p == param),
+            LeftOpen::Every => true,
+        }
+    }
+}
+
+/// The question that asks a param with no value: where it stands and what it asks.
+#[derive(Debug, Clone, PartialEq)]
+struct Asked {
+    file: String,
+    line: usize,
+    prompt: String,
+}
+
+thread_local! {
+    /// The unanswered questions the transpile on this thread has read so far, while one
+    /// runs (`compile_estate_bound`); `None` outside it — the questions walk reads such a
+    /// param as the empty value, because what it reports is exactly that state.
+    static UNANSWERED_READS: std::cell::RefCell<Option<Vec<UnansweredQuestion>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The reads of unanswered questions while `f` runs, collected for the transpile that
+/// refuses them; the collection outside it is as it was afterwards.
+fn collecting_unanswered<T>(f: impl FnOnce() -> T) -> (T, Vec<UnansweredQuestion>) {
+    struct Restore(Option<Vec<UnansweredQuestion>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = self.0.take();
+            UNANSWERED_READS.with(|u| *u.borrow_mut() = outer);
+        }
+    }
+    let restore = Restore(UNANSWERED_READS.with(|u| u.borrow_mut().replace(Vec::new())));
+    let out = f();
+    let reads = UNANSWERED_READS.with(|u| u.borrow_mut().take()).unwrap_or_default();
+    drop(restore);
+    (out, reads)
+}
+
+/// `f` with no collection: a walk inside the transpile that reads more than it writes.
+fn not_collecting<T>(f: impl FnOnce() -> T) -> T {
+    let outer = UNANSWERED_READS.with(|u| u.borrow_mut().take());
+    let out = f();
+    UNANSWERED_READS.with(|u| *u.borrow_mut() = outer);
+    out
 }
 
 /// A resolved parameter environment: name → canonical value. Built once per
@@ -133,11 +244,17 @@ pub type Env = BTreeMap<String, serde_yaml::Value>;
 /// back holds one (`drop_no_values`), so `variables.tf` and `terraform.tfvars` never do.
 const NO_VALUE_TAG: &str = "none";
 
-fn no_value(param: &str, declared: Vec<String>, asked: bool) -> serde_yaml::Value {
+fn no_value(param: &str, declared: Vec<String>, asked: Option<Asked>) -> serde_yaml::Value {
     let mut m = serde_yaml::Mapping::new();
     m.insert("param".into(), param.into());
     m.insert("declared".into(), serde_yaml::Value::Sequence(declared.into_iter().map(serde_yaml::Value::String).collect()));
-    m.insert("asked".into(), asked.into());
+    if let Some(q) = asked {
+        let mut a = serde_yaml::Mapping::new();
+        a.insert("file".into(), q.file.into());
+        a.insert("line".into(), (q.line as u64).into());
+        a.insert("prompt".into(), q.prompt.into());
+        m.insert("asked".into(), serde_yaml::Value::Mapping(a));
+    }
     serde_yaml::Value::Tagged(Box::new(serde_yaml::value::TaggedValue { tag: serde_yaml::value::Tag::new(NO_VALUE_TAG), value: serde_yaml::Value::Mapping(m) }))
 }
 
@@ -146,8 +263,8 @@ fn is_no_value(v: &serde_yaml::Value) -> bool {
     matches!(v, serde_yaml::Value::Tagged(t) if t.tag == NO_VALUE_TAG)
 }
 
-/// The param, its declarations and whether a question asks it, for a param with no value.
-fn no_value_of(v: &serde_yaml::Value) -> Option<(String, Vec<String>, bool)> {
+/// The param, its declarations and the question that asks it, for a param with no value.
+fn no_value_of(v: &serde_yaml::Value) -> Option<(String, Vec<String>, Option<Asked>)> {
     let serde_yaml::Value::Tagged(t) = v else { return None };
     if t.tag != NO_VALUE_TAG {
         return None;
@@ -155,21 +272,35 @@ fn no_value_of(v: &serde_yaml::Value) -> Option<(String, Vec<String>, bool)> {
     let m = t.value.as_mapping()?;
     let param = m.get("param").and_then(|p| p.as_str()).unwrap_or_default().to_string();
     let declared = m.get("declared").and_then(|d| d.as_sequence()).map(|d| d.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    let asked = m.get("asked").and_then(|a| a.as_bool()).unwrap_or(false);
+    let asked = m.get("asked").and_then(|a| a.as_mapping()).map(|a| Asked {
+        file: a.get("file").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+        line: a.get("line").and_then(|x| x.as_u64()).unwrap_or_default() as usize,
+        prompt: a.get("prompt").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+    });
     Some((param, declared, asked))
 }
 
 /// A read of a param with no value, at `file`:`line`. A question that applies asks it: the
-/// estate is still being answered, and the read is of the empty value — `""` where the
-/// param is the whole value, nothing inside a text, a false condition, an empty list —
-/// while `satz questions` reports it `blocking`, `transpile --plan` warns and `transpile
-/// --apply` and `bootstrap` refuse. No question asks it: the transpile stops here, naming
-/// it.
+/// estate is still being answered. The read is of the empty value — `""` where the param
+/// is the whole value, nothing inside a text, a false condition, an empty list — for the
+/// questions walk, whose report is that state; the transpile records it, reads on, and
+/// refuses once its walk is done, one error per question, before anything is checked
+/// against the empty value (`compile_estate_bound`). No question asks it: the transpile
+/// stops here, naming it.
 fn read_no_value(v: &serde_yaml::Value, file: &str, line: usize) -> Result<bool, PipelineError> {
     match no_value_of(v) {
         None => Ok(false),
-        Some((_, _, true)) => Ok(true),
-        Some((param, declared, false)) => perr(
+        Some((param, _, Some(q))) => {
+            UNANSWERED_READS.with(|u| {
+                if let Some(reads) = u.borrow_mut().as_mut() {
+                    if !reads.iter().any(|r| r.param == param) {
+                        reads.push(UnansweredQuestion { param, file: q.file, line: q.line, prompt: q.prompt, read_file: file.to_string(), read_line: line, estate: String::new() });
+                    }
+                }
+            });
+            Ok(true)
+        }
+        Some((param, declared, None)) => perr(
             file,
             line,
             format!(
@@ -192,10 +323,14 @@ fn drop_no_values(env: &mut Env) {
 /// param with no value until a file gives one (a later default replaces it) or nothing
 /// does. Returns the params whose `none` this file's default replaced.
 fn absorb(file: &File, file_name: &str, env: &mut Env) -> Result<Vec<String>, PipelineError> {
-    // A question that applies asks a param with no value: it is blocking, read as the empty
-    // value. A question whose `ask_when` reads a param not resolved yet is judged again below.
+    // A question that applies asks a param with no value: it is blocking, and a read of it
+    // is of an unanswered question. A question whose `ask_when` reads a param not resolved
+    // yet is judged again below.
     let asks = |name: &str, env: &Env| {
-        file.questions.iter().any(|q| !q.oneof && q.subject == name && q.ask_when.as_ref().is_none_or(|gate| truthy(env.get(gate))))
+        file.questions
+            .iter()
+            .find(|q| !q.oneof && q.subject == name && q.ask_when.as_ref().is_none_or(|gate| truthy(env.get(gate))))
+            .map(|q| Asked { file: file_name.to_string(), line: q.line, prompt: q.prompt.clone() })
     };
     let mut filled = Vec::new();
     for (name, v, line) in satz::sort_params_by_deps(&file.params) {
@@ -208,7 +343,7 @@ fn absorb(file: &File, file_name: &str, env: &mut Env) -> Result<Vec<String>, Pi
                 if !declared.contains(&site) {
                     declared.push(site);
                 }
-                let asked = asked || asks(name, env);
+                let asked = asked.or_else(|| asks(name, env));
                 env.insert(name.clone(), no_value(&param, declared, asked));
                 continue;
             }
@@ -229,9 +364,12 @@ fn absorb(file: &File, file_name: &str, env: &mut Env) -> Result<Vec<String>, Pi
         env.insert(name.clone(), resolved);
     }
     for (name, v, _) in &file.params {
-        let Some((param, declared, false)) = env.get(name).and_then(no_value_of) else { continue };
-        if *v == Value::None && asks(name, env) {
-            env.insert(name.clone(), no_value(&param, declared, true));
+        let Some((param, declared, None)) = env.get(name).and_then(no_value_of) else { continue };
+        if *v != Value::None {
+            continue;
+        }
+        if let Some(q) = asks(name, env) {
+            env.insert(name.clone(), no_value(&param, declared, Some(q)));
         }
     }
     Ok(filled)
@@ -276,6 +414,7 @@ fn resolve_value(v: &Value, env: &Env, file: &str, line: usize) -> Result<serde_
             file: file.to_string(),
             line,
             msg: format!("number `{}` is outside what satz reads — an integer from {} to {}, or a decimal; an id that long is text: write it in quotes", n, i64::MIN, u64::MAX),
+            unanswered: Vec::new(),
         })?,
         Value::Bool(b) => serde_yaml::Value::Bool(*b),
         Value::Ref(name) => match env.get(name) {
@@ -599,7 +738,7 @@ fn interfaces_of(file: &satz::File, file_name: &str, env: &Env) -> Result<Vec<(s
         };
         let what = format!("each {} by {}", each.list, each.key);
         for (label, fields) in each_list(env, &each.list, &each.key, file_name, each.line)? {
-            let at = |line: usize, msg: String| PipelineError { file: file_name.to_string(), line, msg: format!("`{}`, entry `{}`: {}", what, label, msg) };
+            let at = |line: usize, msg: String| PipelineError { file: file_name.to_string(), line, msg: format!("`{}`, entry `{}`: {}", what, label, msg), unanswered: Vec::new() };
             let name: String = each_parts(&each.name, fields)
                 .map_err(|m| at(i.line, m))?
                 .iter()
@@ -1323,7 +1462,7 @@ pub fn resolve_interface_references(folded: &mut Folded, files: &[UsedInterfaceF
         let crate::algebra::Slot::Ok(e) = slot else { continue };
         let (file, line) = e.provenance.first().map(|s| (s.file.clone(), s.line)).unwrap_or_default();
         let site = format!("{}.{}", e.addr.tf_type, e.addr.label);
-        let mut fail = |msg: String| errors.push(PipelineError { file: file.clone(), line: line as usize, msg: format!("{}: {}", site, msg) });
+        let mut fail = |msg: String| errors.push(PipelineError { file: file.clone(), line: line as usize, msg: format!("{}: {}", site, msg), unanswered: Vec::new() });
         match &mut e.body {
             Body::Attrs(v) => {
                 // a label is a Terraform resource name: a value has no place in it
@@ -1399,7 +1538,7 @@ pub fn resolve_interface_references(folded: &mut Folded, files: &[UsedInterfaceF
             let crate::algebra::Slot::Ok(e) = &slot else { unreachable!("filtered to Ok above") };
             let key = e.addr.clone();
             if folded.slots.contains_key(&key) {
-                return Err(vec![PipelineError { file: String::new(), line: 0, msg: format!("{}: two grant maps name one scope once `${{interface.…}}` is replaced — write them as one map", key.tf_type) }]);
+                return Err(vec![PipelineError { file: String::new(), line: 0, msg: format!("{}: two grant maps name one scope once `${{interface.…}}` is replaced — write them as one map", key.tf_type), unanswered: Vec::new() }]);
             }
             folded.slots.insert(key, slot);
         }
@@ -1517,13 +1656,14 @@ pub fn interface_locals(read: &[String], files: &[UsedInterfaceFile]) -> Result<
     }
     let mut values = Vec::new();
     for export in names {
-        let o = interface_output(export, files).map_err(|msg| PipelineError { file: String::new(), line: 0, msg })?;
+        let o = interface_output(export, files).map_err(|msg| PipelineError { file: String::new(), line: 0, msg, unanswered: Vec::new() })?;
         let attr = interface_local_attr(export);
         if let Some((other, _)) = values.iter().find(|(a, _): &&(String, serde_yaml::Value)| *a == attr) {
             return Err(PipelineError {
                 file: String::new(),
                 line: 0,
                 msg: format!("`interface.{}` and another value read here are both written as `local.interface.{}` — two interface folders whose names differ only in `-` and `_`, or a value named like one of them; rename one folder", export, other),
+                unanswered: Vec::new(),
             });
         }
         let mut texts = Vec::new();
@@ -1532,7 +1672,7 @@ pub fn interface_locals(read: &[String], files: &[UsedInterfaceFile]) -> Result<
             for d in data_addresses(t) {
                 if let Err(msg) = visit(&d, &lookups, &mut needed, &mut Vec::new()) {
                     let file = files.iter().find(|f| f.interface.outputs.iter().any(|x| std::ptr::eq(x, o))).map(|f| f.file.clone()).unwrap_or_default();
-                    return Err(PipelineError { file, line: o.line, msg });
+                    return Err(PipelineError { file, line: o.line, msg, unanswered: Vec::new() });
                 }
             }
         }
@@ -1547,7 +1687,7 @@ pub fn resolve_interface_in_exports(exports: &mut [ResolvedExport], files: &[Use
     let mut errors = Vec::new();
     for x in exports.iter_mut() {
         if let Err(msg) = substitute_value(&mut x.value, files, &mut Vec::new()) {
-            errors.push(PipelineError { file: x.file.clone(), line: x.line, msg: format!("export \"{}\": {}", x.name, msg) });
+            errors.push(PipelineError { file: x.file.clone(), line: x.line, msg: format!("export \"{}\": {}", x.name, msg), unanswered: Vec::new() });
         }
     }
     if errors.is_empty() {
@@ -1719,7 +1859,7 @@ pub fn resolve_interface_in_config(
             }
         };
         if let Some(m) = msg {
-            errors.push(PipelineError { file, line, msg: format!("{}: {}", block, m) });
+            errors.push(PipelineError { file, line, msg: format!("{}: {}", block, m), unanswered: Vec::new() });
         }
     }
     if errors.is_empty() {
@@ -1996,6 +2136,7 @@ pub fn apply_suppressions(
                     "suppress {} \"{}\" matches nothing — stale suppression (typo or upstream rename)",
                     sup.tf_type, sup.label
                 ),
+                unanswered: Vec::new(),
             });
         }
         for addr in matching {
@@ -2012,6 +2153,7 @@ pub fn apply_suppressions(
                                 "suppress … role on {} \"{}\": the address is in conflict (⊥); suppress the whole member or resolve the conflict first",
                                 sup.tf_type, sup.label
                             ),
+                            unanswered: Vec::new(),
                         });
                     };
                     let Body::Grant(edges) = &mut entity.body else {
@@ -2022,6 +2164,7 @@ pub fn apply_suppressions(
                                 "suppress … role on {} \"{}\": not a grant",
                                 sup.tf_type, sup.label
                             ),
+                            unanswered: Vec::new(),
                         });
                     };
                     let before = edges.len();
@@ -2034,6 +2177,7 @@ pub fn apply_suppressions(
                                 "suppress {} \"{}\" role \"{}\" matches no edge",
                                 sup.tf_type, sup.label, role
                             ),
+                            unanswered: Vec::new(),
                         });
                     }
                     if edges.is_empty() {
@@ -2067,14 +2211,42 @@ pub fn compile_estate_using(
     types: &dyn TypeResolver,
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<FrontEnd, PipelineError> {
-    compile_estate_bound(file_name, src, extra_uses, &[], types, load)
+    compile_estate_bound(file_name, src, extra_uses, &[], &LeftOpen::Nothing, types, load)
 }
 
 /// `compile_estate_using` with inputs bound from outside — `satz transpile --input
 /// <name>=<value>`, the outermost document: it wins over every file's binding. A name no
 /// file declares in an `inputs` block is refused, listing the inputs; a value is read by
 /// the input's kind — a string as written, a number, a bool, a list in Satz syntax.
+///
+/// A question that applies and asks a param no file gives a value, and that this
+/// transpile reads, refuses it: one error per such question, at the question, after the
+/// walk and before anything is checked against the empty value the read would be — a
+/// list's pattern, a resource's arguments. The questions `left_open` leaves stand open,
+/// and their read is of the empty value.
 pub fn compile_estate_bound(
+    file_name: &str,
+    src: &str,
+    extra_uses: &[&str],
+    input_bindings: &[(String, String)],
+    left_open: &LeftOpen,
+    types: &dyn TypeResolver,
+    load: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<FrontEnd, PipelineError> {
+    let (compiled, reads) = collecting_unanswered(|| compile_front_end(file_name, src, extra_uses, input_bindings, types, load));
+    let open: Vec<UnansweredQuestion> =
+        reads.into_iter().filter(|q| !left_open.leaves(&q.param)).map(|q| UnansweredQuestion { estate: file_name.to_string(), ..q }).collect();
+    let Some(q) = open.first() else { return compiled };
+    // two places that read one param as two shapes are the packs' error, and leave the
+    // question's answer without a shape: that comes first
+    if let Ok(uses) = param_uses(file_name, src, load) {
+        uses.shapes(types)?;
+    }
+    // what the walk said after an empty read may be about the empty value: the questions first
+    Err(PipelineError { file: q.file.clone(), line: q.line, msg: q.message(file_name), unanswered: open })
+}
+
+fn compile_front_end(
     file_name: &str,
     src: &str,
     extra_uses: &[&str],
@@ -2083,7 +2255,7 @@ pub fn compile_estate_bound(
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<FrontEnd, PipelineError> {
     let mut file = satz::parse(src)
-        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
+        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
     let bindings = NamedBindings::take(&mut file);
     for path in extra_uses {
         file.items.push(Entry::Use { path: path.to_string(), as_key: None, named: None, when: None, line: 0 });
@@ -2227,6 +2399,7 @@ pub fn compile_estate_bound(
                     "action \"{}\": declared twice — {}:{} and {}:{}",
                     a.name, first.file, first.line, a.file, a.line
                 ),
+                unanswered: Vec::new(),
             });
         }
     }
@@ -2612,6 +2785,7 @@ pub fn check_oneof(questions: &[PackQuestions], env: &Env, require_answer: bool)
                         q.prompt,
                         on.join(" and ")
                     ),
+                    unanswered: Vec::new(),
                 });
             }
             // A choice nobody is asked — its `ask_when` param is false — is not
@@ -2628,6 +2802,7 @@ pub fn check_oneof(questions: &[PackQuestions], env: &Env, require_answer: bool)
                         q.prompt,
                         q.options.iter().map(|o| o.param.as_str()).collect::<Vec<_>>().join(", ")
                     ),
+                    unanswered: Vec::new(),
                 });
             }
         }
@@ -2714,7 +2889,7 @@ pub fn estate_params(
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Env, PipelineError> {
     let mut file = satz::parse(src)
-        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
+        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
     let bindings = NamedBindings::take(&mut file);
     let (seed, _, _, deferred) = seed_or_deferred(&file, file_name, &bindings, load);
     let mut env = build_env(&file, &seed, file_name)?;
@@ -2735,7 +2910,7 @@ pub fn estate_params(
 /// a pack declares it.
 fn param_error(file: &File, file_name: &str, param: &str, msg: String) -> PipelineError {
     let line = file.params.iter().find(|(n, _, _)| n == param).map(|(_, _, l)| *l).unwrap_or(0);
-    PipelineError { file: file_name.to_string(), line, msg }
+    PipelineError { file: file_name.to_string(), line, msg, unanswered: Vec::new() }
 }
 
 /// One pack's contribution to a list param another file declares: what a pack needs
@@ -3040,7 +3215,7 @@ pub fn estate_questions(
     src: &str,
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<(Vec<PackQuestions>, Vec<PackNotices>, Env), PipelineError> {
-    let file = satz::parse(src).map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
+    let file = satz::parse(src).map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
     questions_walk(file, file_name, load).map(|(q, n, env, _)| (q, n, env))
 }
 
@@ -3053,7 +3228,7 @@ pub fn estate_questions_and_uses(
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<(Vec<PackQuestions>, Vec<PackNotices>, Env, ParamUses), PipelineError> {
     let file = satz::parse(src)
-        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
+        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
     questions_walk(file, file_name, load)
 }
 
@@ -3095,9 +3270,14 @@ fn check_param_shapes(
     types: &dyn TypeResolver,
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<(), PipelineError> {
-    let file = satz::parse(src).map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
-    let (_, _, _, uses) = questions_walk(file, file_name, load)?;
-    uses.shapes(types).map(|_| ())
+    param_uses(file_name, src, load)?.shapes(types).map(|_| ())
+}
+
+/// Every read of a param the questions walk passes. That walk reads every declaration;
+/// what the transpile reads is its own walk's, so nothing here is a read of a question.
+fn param_uses(file_name: &str, src: &str, load: &dyn Fn(&str) -> Result<String, String>) -> Result<ParamUses, PipelineError> {
+    let file = satz::parse(src).map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
+    not_collecting(|| questions_walk(file, file_name, load)).map(|(_, _, _, uses)| uses)
 }
 
 /// What the packs this estate uses contribute to other files' list params — the
@@ -3110,7 +3290,7 @@ pub fn estate_contributions(
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Vec<Contribution>, PipelineError> {
     let mut file = satz::parse(src)
-        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
+        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
     let bindings = NamedBindings::take(&mut file);
     Ok(contribution_seed(&file, file_name, &bindings, load)?.1)
 }
@@ -3181,9 +3361,9 @@ impl QuestionsWalk<'_, '_> {
                         continue;
                     }
                     let src = (self.load)(path)
-                        .map_err(|e| PipelineError { file: file_name.to_string(), line: *line, msg: e })?;
+                        .map_err(|e| PipelineError { file: file_name.to_string(), line: *line, msg: e, unanswered: Vec::new() })?;
                     let used = satz::parse(&src)
-                        .map_err(|e| PipelineError { file: path.to_string(), line: e.line, msg: e.msg })?;
+                        .map_err(|e| PipelineError { file: path.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
                     absorb(&used, path, self.env)?;
                     self.uses.note_params(&used, path, false);
                     if !used.questions.is_empty() {
@@ -3259,9 +3439,9 @@ fn collect_params(
                     return perr(file_name, *line, format!("use \"{}\": a pack is Satz — satz {} is the last release that converts the pre-Satz YAML dialect", path, crate::LAST_YAML_CONVERTING_RELEASE));
                 }
                 let src = (load)(path)
-                    .map_err(|e| PipelineError { file: file_name.to_string(), line: *line, msg: e })?;
+                    .map_err(|e| PipelineError { file: file_name.to_string(), line: *line, msg: e, unanswered: Vec::new() })?;
                 let used = satz::parse(&src)
-                    .map_err(|e| PipelineError { file: path.to_string(), line: e.line, msg: e.msg })?;
+                    .map_err(|e| PipelineError { file: path.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
                 take_contributions(&used, path, contributions);
                 if let Some(i) = &used.interface_file {
                     interface_files.push(UsedInterfaceFile { file: path.clone(), interface: i.clone() });
@@ -3457,7 +3637,7 @@ pub fn fragments_from_source(
     load: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Vec<Fragment>, PipelineError> {
     let mut file = satz::parse(src)
-        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg })?;
+        .map_err(|e| PipelineError { file: file_name.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
     let bindings = NamedBindings::take(&mut file);
     let env = build_env(&file, outer_env, file_name)?;
     let mut own = Fragment::default();
@@ -4092,7 +4272,7 @@ impl Walk<'_> {
                         continue;
                     }
                 }
-                let at = |msg: String| PipelineError { file: file_name.to_string(), line: *line, msg: format!("`{}`, entry `{}`: {}", what, entry_label, msg) };
+                let at = |msg: String| PipelineError { file: file_name.to_string(), line: *line, msg: format!("`{}`, entry `{}`: {}", what, entry_label, msg), unanswered: Vec::new() };
                 // `as "<label>"`: the body's label is the string, read from the entry
                 let label = match as_label {
                     None => entry_label.clone(),
@@ -4176,8 +4356,8 @@ impl Walk<'_> {
                 format!("cyclic `use`: {} → {}", self.use_chain.join(" → "), use_path),
             );
         }
-        let src = (self.load)(use_path).map_err(|e| PipelineError { file: file_name.to_string(), line, msg: e })?;
-        let file = satz::parse(&src).map_err(|e| PipelineError { file: use_path.to_string(), line: e.line, msg: e.msg })?;
+        let src = (self.load)(use_path).map_err(|e| PipelineError { file: file_name.to_string(), line, msg: e, unanswered: Vec::new() })?;
+        let file = satz::parse(&src).map_err(|e| PipelineError { file: use_path.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })?;
         // the using file's local values leave the namespace before anything of the used
         // file is read: a used file never sees them
         let saved = self.stash_frame();
@@ -5097,7 +5277,7 @@ fn insert_grant(
                     match k {
                         "condition" => {
                             condition = serde_yaml::to_string(v)
-                                .map_err(|e| PipelineError { file: file_name.to_string(), line, msg: format!("condition is not serializable: {}", e) })?
+                                .map_err(|e| PipelineError { file: file_name.to_string(), line, msg: format!("condition is not serializable: {}", e), unanswered: Vec::new() })?
                                 .trim_end()
                                 .to_string();
                         }
@@ -5723,7 +5903,7 @@ mod estate_channel_tests {
     /// `none` declares a param and proposes no value: it agrees with one default in another
     /// file, which is the value; two real defaults still disagree; a param every file
     /// declares `none` and something reads is refused with its declarations and the read —
-    /// unless a question asks it, when the read is of the empty value.
+    /// unless a question asks it, when the refusal is at the unanswered question.
     #[test]
     fn none_proposes_no_value_and_a_read_of_no_value_is_refused() {
         let group = |param: &str| format!("google_org_policy_policy {{\n  g {{\n    display_name = \"{{{}}}\"\n  }}\n}}\n", param);
@@ -5777,8 +5957,13 @@ mod estate_channel_tests {
         // bound by the estate: the value
         compile("estate t\n\nparams {\n  region = \"eu\"\n}\n\nuse \"reads.satz\"\nuse \"also_none.satz\"\n").expect("bound");
 
-        // a question asks it: blocking, read as the empty value, and still no variable
-        let fe = compile("estate t\n\nuse \"asked.satz\"\n").expect("a question that asks it lets the transpile run");
+        // a question asks it: blocking, and the transpile that reads it refuses at the question
+        let e = compile("estate t\n\nuse \"asked.satz\"\n").err().expect("an unanswered question the transpile reads");
+        assert_eq!((e.file.as_str(), e.line), ("asked.satz", 7), "{:?}", e);
+        assert!(e.msg.contains("question `region` is not answered: \"Which region?\"") && e.msg.contains("(asked.satz:15)"), "{}", e.msg);
+        assert_eq!(e.unanswered.len(), 1);
+        // left open by the command, it is read as the empty value, and still no variable
+        let fe = compile_estate_bound("t.satz", "estate t\n\nuse \"asked.satz\"\n", &[], &[], &LeftOpen::These(vec!["region".into()]), &Table, &load).expect("left open");
         assert_eq!(name(&fe), "");
         assert!(!fe.tfvars.contains_key("region"), "{:?}", fe.tfvars);
         let (asked, _, env) = estate_questions("t.satz", "estate t\n\nuse \"asked.satz\"\n", &load).unwrap();
@@ -5793,6 +5978,52 @@ mod estate_channel_tests {
         assert_eq!(fe.tfvars.get("on"), Some(&serde_yaml::Value::Bool(true)));
         let e = compile("estate t\n\nparams {\n  size = 3\n}\n\nuse \"typed.satz\"\n").err().expect("no value for on");
         assert!(e.msg.contains("param `on` has no value"), "{}", e.msg);
+    }
+
+    /// An unanswered question whose param the transpile reads refuses it, one error per
+    /// question at the question, before a list's pattern is checked against the empty value
+    /// the read would be. One nothing reads, one that is answered, and a question whose
+    /// pack gives an empty default refuse nothing; the questions walk still reports the open one.
+    #[test]
+    fn an_unanswered_question_the_transpile_reads_refuses_it_before_any_check() {
+        let delegation = "pack delegation version \"1.0\"\n\nparams {\n  delegations = []\n}\n\nentries delegations {\n  key      = \"name\"\n  fields   = [\"name\", \"group\"]\n  patterns = { group = \"[^@]+@[^@]+\" }\n}\n\ngoogle_org_policy_policy {\n  each delegations by name {\n    display_name = \"{each.group}\"\n  }\n}\n";
+        let budget = "pack budget version \"1.0\"\n\nparams {\n  amount   = none\n  currency = none\n  email    = \"\"\n  unread   = none\n}\n\nquestion amount {\n  prompt   = \"The amount\"\n  reversal = edit\n  blast    = none\n}\n\nquestion currency {\n  prompt   = \"The currency\"\n  reversal = edit\n  blast    = none\n}\n\nquestion email {\n  prompt   = \"The address\"\n  reversal = edit\n  blast    = none\n  empty    = \"no channel\"\n}\n\nquestion unread {\n  prompt   = \"Read by nothing\"\n  reversal = edit\n  blast    = none\n}\n\ngoogle_org_policy_policy {\n  b {\n    display_name = \"{amount} {currency} {email}\"\n  }\n}\n";
+        let load = move |p: &str| -> Result<String, String> {
+            match p {
+                "delegation.satz" => Ok(delegation.to_string()),
+                "budget.satz" => Ok(budget.to_string()),
+                other => Err(format!("no load: {}", other)),
+            }
+        };
+        let compile = |src: &str| compile_estate("t.satz", src, &Table, &load);
+
+        // the estate's own question, read inside an entry of a list with a pattern
+        let open = "estate t\n\nparams {\n  admin_group = none\n  delegations = [{ name = \"acme\" group = admin_group }]\n}\n\nquestion admin_group {\n  prompt   = \"The address of the group that administers the delegation\"\n  reversal = edit\n  blast    = none\n}\n\nuse \"delegation.satz\"\n";
+        let e = compile(open).err().expect("the question is open");
+        assert_eq!((e.file.as_str(), e.line, e.unanswered.len()), ("t.satz", 8, 1), "{:?}", e);
+        assert!(e.msg.starts_with("question `admin_group` is not answered: \"The address of the group that administers the delegation\""), "{}", e.msg);
+        for part in ["`satz interview t.satz`", "Decisions view", "bind it in the estate's `params { … }`"] {
+            assert!(e.msg.contains(part), "{}: {}", part, e.msg);
+        }
+        assert!(!e.msg.contains("pattern"), "the pattern is not checked against an empty read: {}", e.msg);
+        let answered = open.replace("admin_group = none", "admin_group = \"admins@example.com\"");
+        compile(&answered).expect("answered");
+        let (_, _, env) = estate_questions("t.satz", open, &load).expect("the questions walk reads an open estate");
+        assert!(!env.contains_key("admin_group"));
+
+        // two open questions read: two errors, each at its question; the one nothing reads,
+        // and the one whose pack gives an empty default, are no error
+        let e = compile("estate t\n\nuse \"budget.satz\"\n").err().expect("two open questions");
+        let params: Vec<(&str, &str, usize)> = e.unanswered.iter().map(|q| (q.param.as_str(), q.file.as_str(), q.line)).collect();
+        assert_eq!(params.len(), 2, "{:?}", e.unanswered);
+        assert!(params.contains(&("amount", "budget.satz", 10)) && params.contains(&("currency", "budget.satz", 16)), "{:?}", params);
+        let errors = e.errors("acme.satz");
+        assert_eq!(errors.len(), 2);
+        assert!(errors.iter().all(|(_, _, m)| m.contains("`satz interview acme.satz`")), "{:?}", errors);
+        assert!(e.to_string().lines().count() == 2, "{}", e);
+        compile("estate t\n\nparams {\n  amount   = \"300\"\n  currency = \"EUR\"\n}\n\nuse \"budget.satz\"\n").expect("both answered; the address and the unread one open");
+        let every = compile_estate_bound("t.satz", "estate t\n\nuse \"budget.satz\"\n", &[], &[], &LeftOpen::Every, &Table, &load);
+        every.expect("every question left open: read as the empty value");
     }
 
     /// A pack's interface is common without the word; an estate's only with `common`; a
@@ -6032,12 +6263,12 @@ mod estate_channel_tests {
         assert_eq!(fe.config_rendering["providers"]["google"]["region"], serde_yaml::Value::String("${var.stage}-region".into()));
         // a binding from outside wins over the file's, read by the input's kind
         let bind = |pairs: &[(&str, &str)]| -> Vec<(String, String)> { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
-        let fe = compile_estate_bound("e.satz", thin, &[], &bind(&[("stage", "test"), ("size", "9")]), &Table, &load).unwrap();
+        let fe = compile_estate_bound("e.satz", thin, &[], &bind(&[("stage", "test"), ("size", "9")]), &LeftOpen::Nothing, &Table, &load).unwrap();
         assert_eq!(fe.inputs.iter().find(|i| i.name == "stage").unwrap().value, serde_yaml::Value::String("test".into()));
         assert_eq!(fe.inputs.iter().find(|i| i.name == "size").unwrap().value, serde_yaml::Value::Number(9.into()));
-        let e = compile_estate_bound("e.satz", thin, &[], &bind(&[("size", "big")]), &Table, &load).map(|_| ()).unwrap_err();
+        let e = compile_estate_bound("e.satz", thin, &[], &bind(&[("size", "big")]), &LeftOpen::Nothing, &Table, &load).map(|_| ()).unwrap_err();
         assert!(e.msg.contains("`size` is a number, and `big` is none"), "{}", e.msg);
-        let e = compile_estate_bound("e.satz", thin, &[], &bind(&[("nope", "1")]), &Table, &load).map(|_| ()).unwrap_err();
+        let e = compile_estate_bound("e.satz", thin, &[], &bind(&[("nope", "1")]), &LeftOpen::Nothing, &Table, &load).map(|_| ()).unwrap_err();
         assert!(e.msg.contains("no file of the estate declares `nope`") && e.msg.contains("`size`, `stage`"), "{}", e.msg);
         let e = compile_estate("e.satz", "estate e\ninputs {\n  b = \"x\"\n}\nterraform {\n  backend {\n    local { path = \"{b}.tfstate\" }\n  }\n}\n", &Table, &load).map(|_| ()).unwrap_err();
         assert!(e.msg.contains("`terraform` reads an input"), "{}", e.msg);

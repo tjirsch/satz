@@ -375,7 +375,7 @@ pub(super) fn used_file_fits(
     use_line: usize,
     types: &dyn TypeResolver,
 ) -> Result<(), PipelineError> {
-    let refuse = |msg: String| Err(PipelineError { file: using_file.to_string(), line: use_line, msg });
+    let refuse = |msg: String| Err(PipelineError { file: using_file.to_string(), line: use_line, msg, unanswered: Vec::new() });
     let (stands, takes) = pos.stands_and_takes();
     if let Some(i) = &file.interface_file {
         if pos != Position::File {

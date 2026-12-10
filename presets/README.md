@@ -2235,7 +2235,8 @@ writing the default in. A question whose param the estate does not bind is
 `unanswered`, and **every question must be answered before the estate touches an
 organization**: `bootstrap` and `transpile --apply` refuse while one is open,
 `transpile --plan` warns. A question with no usable default is `blocking` — a value has
-to be typed. `ask_when` names a boolean param; when it is false the question is
+to be typed — and a transpile that reads its param refuses, one error per such question at
+the question ([language §6.3](../docs/language.md#63-params)). `ask_when` names a boolean param; when it is false the question is
 `not-applicable` and counts toward nothing.
 
 `satz questions <estate>` lists them with their state (`--unanswered` for the open ones,

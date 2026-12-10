@@ -686,14 +686,17 @@ fn compile_for_diagnostics(
     };
     let text_of = |p: &Path| -> String { docs.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok()).unwrap_or_default() };
     let mut out = Vec::new();
-    let mut push_err = |e: PipelineError| {
-        let p = locate(&e.file);
-        let t = text_of(&p);
-        out.push((p, line_diagnostic(&t, e.line, e.msg, DiagnosticSeverity::ERROR, Kind::FrontEnd)));
-    };
     let graph = crate::pack_graph::shipped(Path::new(&config.presets_dir));
     // a message's `fix` is a command to paste, so it names the estate as a command takes it
     let estate_arg = crate::estate_as_typed(root, config);
+    // an unanswered question the transpile reads is a marker at its question, each its own
+    let mut push_err = |e: PipelineError| {
+        for (file, line, msg) in e.errors(&estate_arg) {
+            let p = locate(&file);
+            let t = text_of(&p);
+            out.push((p, line_diagnostic(&t, line, msg, DiagnosticSeverity::ERROR, Kind::FrontEnd)));
+        }
+    };
     let fe = match pipeline::compile_estate(&label, src, &resolver, &loader) {
         Ok(fe) => fe,
         // the same refusal the CLI reports, hint included, at the same line

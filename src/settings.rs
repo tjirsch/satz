@@ -57,6 +57,11 @@ pub struct ToolConfig {
     /// inputs, the outermost document. Never read from the file.
     #[serde(skip)]
     pub inputs: Vec<(String, String)>,
+    /// The unanswered questions this run's transpile reads as the empty value instead of
+    /// refusing them: `bootstrap --greenfield` writes the organization's id itself, and an
+    /// edit that proves itself judges the edit, not the answers. Never read from the file.
+    #[serde(skip)]
+    pub left_open: satz_core::pipeline::LeftOpen,
     #[serde(default)]
     pub import_config: Option<String>,
     /// What this estate has said "seen, move on" to: `[[silence]]` tables, each naming
@@ -316,6 +321,7 @@ pub(crate) fn parse_tool_config(path: &Path) -> Result<ToolConfig, String> {
             auto_explode: default_auto_explode(),
             validation_level: default_validation_level(),
             inputs: Vec::new(),
+            left_open: satz_core::pipeline::LeftOpen::Nothing,
             import_config: None,
             silence: Vec::new(),
             pack_source: Vec::new(),

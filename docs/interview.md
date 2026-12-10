@@ -78,9 +78,28 @@ Ask in the pack's order and the derived names arrive as offers.
 
 **Every applicable question must be answered before the estate touches an
 organization.** `bootstrap` and `transpile --apply` refuse while one is open, naming
-it; `bootstrap --dry-run` and `transpile --plan` warn instead. An estate can be
-transpiled, checked and revised any number of times; the gate is on the step that
-changes the organization.
+it; `bootstrap --dry-run` and `transpile --plan` warn instead about one the transpile
+does not read. The gate is on the step that changes the organization.
+
+**A blocking question the transpile reads refuses the transpile.** A param every file
+declares `none`, asked by a question that applies and bound by nothing, has no value; a
+transpile that reads it — `transpile`, `--check`, the language server, the MCP tools,
+satz-studio's check on every reload — stops with one error per such question, at the
+question, before any list's pattern or resource is checked against it
+([language §6.3](language.md#63-params)):
+
+```
+error    front-end  packs/project-budget.satz:57  budget_amount
+    question `budget_amount` is not answered: "The monthly budget of the project, in whole units of the currency" — the transpile reads it (packs/project-budget.satz:123) and no file gives it a value. `satz interview acme.satz` asks it, so does satz-studio's Decisions view; or bind it in the estate's `params { … }`
+```
+
+A question whose pack gives a default — `""` with `empty = "…"` among them — is not
+blocking and refuses nothing, and neither does one nothing reads. `satz questions` and the
+interview read no transpile, so they list and ask these on an estate that does not
+transpile yet; `satz init` writes `none` for what it cannot derive, so a fresh estate is
+interviewed before it transpiles. An edit that proves itself by a transpile —
+`add-preset`, `add-entry` and their kin — judges the edit and reads an open question as the
+empty value.
 
 ```
 bootstrap refused: 3 question(s) unanswered — customer_id (needs a value),
