@@ -283,9 +283,19 @@ pub(crate) struct CompileRefusal {
 }
 
 impl CompileRefusal {
-    /// The front end's refusal as the one error message it is.
-    pub(crate) fn front_end(e: satz_core::pipeline::PipelineError) -> Self {
-        CompileRefusal { findings: vec![Finding::new(Severity::Error, Kind::FrontEnd, e.msg).located(e.file, e.line as u32)] }
+    /// The front end's refusal as the error message it is — or as one per question the
+    /// transpile reads and the estate has not answered, each at its question and about its
+    /// param, naming the command that answers it for the estate as `estate_arg` types it.
+    pub(crate) fn front_end(e: satz_core::pipeline::PipelineError, estate_arg: &str) -> Self {
+        if e.unanswered.is_empty() {
+            return CompileRefusal { findings: vec![Finding::new(Severity::Error, Kind::FrontEnd, e.msg).located(e.file, e.line as u32)] };
+        }
+        let findings = e
+            .unanswered
+            .iter()
+            .map(|q| Finding::new(Severity::Error, Kind::FrontEnd, q.message(estate_arg)).located(q.file.clone(), q.line as u32).about(q.param.clone()))
+            .collect();
+        CompileRefusal { findings }
     }
 
     /// The first error in one line — `file:line: message` — for a caller that reports a
@@ -866,12 +876,36 @@ mod tests {
     /// The parser's refusal is a refusal like any other: one error message, at its line.
     #[test]
     fn a_front_end_error_is_one_finding_at_its_line() {
-        let e = satz_core::pipeline::PipelineError { file: "e.satz".into(), line: 8, msg: "unknown param `x`".into() };
-        let r = CompileRefusal::front_end(e);
+        let e = satz_core::pipeline::PipelineError { file: "e.satz".into(), line: 8, msg: "unknown param `x`".into(), unanswered: Vec::new() };
+        let r = CompileRefusal::front_end(e, "e.satz");
         assert_eq!(r.findings.len(), 1);
         let f = &r.findings[0];
         assert_eq!((f.severity, f.kind, f.file.as_deref(), f.line), (Severity::Error, Kind::FrontEnd, Some("e.satz"), Some(8)));
         assert_eq!(r.to_string(), "error    front-end  e.satz:8\n    unknown param `x`");
+    }
+
+    /// The questions the transpile reads and the estate has not answered: one error each, at
+    /// its question, about its param, naming the command for the estate as it was typed.
+    #[test]
+    fn each_unanswered_question_is_its_own_finding_at_the_question() {
+        let q = |param: &str, line: usize| satz_core::pipeline::UnansweredQuestion {
+            param: param.into(),
+            file: "packs/project-budget.satz".into(),
+            line,
+            prompt: format!("The {}", param),
+            read_file: "packs/project-budget.satz".into(),
+            read_line: 120,
+            estate: "/abs/acme.satz".into(),
+        };
+        let open = vec![q("budget_amount", 58), q("budget_currency", 65)];
+        let e = satz_core::pipeline::PipelineError { file: "packs/project-budget.satz".into(), line: 58, msg: open[0].message("/abs/acme.satz"), unanswered: open };
+        let r = CompileRefusal::front_end(e, "acme.satz");
+        assert_eq!(r.findings.len(), 2);
+        for (f, (param, line)) in r.findings.iter().zip([("budget_amount", 58), ("budget_currency", 65)]) {
+            assert_eq!((f.severity, f.subject.as_deref(), f.file.as_deref(), f.line), (Severity::Error, Some(param), Some("packs/project-budget.satz"), Some(line)));
+            assert!(f.message.starts_with(&format!("question `{}` is not answered: \"The {}\"", param, param)), "{}", f.message);
+            assert!(f.message.contains("`satz interview acme.satz`") && !f.message.contains("/abs/"), "{}", f.message);
+        }
     }
 
     #[test]

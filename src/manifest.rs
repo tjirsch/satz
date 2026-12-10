@@ -136,8 +136,9 @@ impl Manifest {
     /// `parent` of `organizations/` or an empty `org_id`/`organization` when
     /// `customer_organization_id` has no value, a `parent` of `customers/` when
     /// `customer_id` has none. A transpile that judges an estate writes them as they
-    /// are — an estate with questions still open is judged, and its interview runs on
-    /// it — and a transpile that writes the HCL code refuses ([`under_nothing_refusal`]).
+    /// are — an estate that leaves the id open without asking it, or a transpile that leaves
+    /// its question open (ADR 0114) — and a transpile that writes the HCL code refuses
+    /// ([`under_nothing_refusal`]).
     pub(crate) fn under_nothing(&self) -> (Vec<String>, Vec<String>) {
         let (mut organization, mut directory) = (Vec::new(), Vec::new());
         for (address, r) in &self.resources {

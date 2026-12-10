@@ -838,6 +838,23 @@ grep -A4 '^resource "google_project_service" "budget_api"' "$bt" | grep -q 'disa
 if command -v tofu >/dev/null 2>&1; then
   (cd tmp/bud/team/hcl && tofu init -backend=false -input=false -no-color >/dev/null && tofu validate -no-color >/dev/null) || fail "the workload estate with the budget pack does not validate"
 fi
+# the amount and the currency left unanswered: one error per question, at the question, and
+# nothing written with an empty amount; the address, whose pack gives "", is no error (ADR 0114)
+sed 's|^  budget_amount .*||; s|^  budget_currency .*||; s|^  budget_email .*||' tmp/bud/team/satz/team.satz > tmp/bud/team/satz/open.satz
+"$satz" --config tmp/bud/team transpile open.satz --check > tmp/bud-open.txt 2>&1 && fail "an estate with two open questions the transpile reads transpiled"
+[ "$(grep -c '^error .*front-end .*packs/project-budget.satz:[0-9]* *budget_' tmp/bud-open.txt)" = 2 ] \
+  && grep -q 'question `budget_amount` is not answered: "The monthly budget of the project' tmp/bud-open.txt \
+  && grep -q 'question `budget_currency` is not answered: "The currency of the budget' tmp/bud-open.txt \
+  && grep -q '`satz interview open.satz` asks it' tmp/bud-open.txt && ! grep -q 'budget_email' tmp/bud-open.txt \
+  || fail "the refusal is not one error per open question at the question:\n$(cat tmp/bud-open.txt)"
+"$satz" --config tmp/bud/team questions open.satz --unanswered --format json --out tmp/bud-open-q.json > /dev/null 2>tmp/bud-open-q.err || fail "satz questions failed on an estate the transpile refuses:\n$(cat tmp/bud-open-q.err)"
+python3 - tmp/bud-open-q.json <<'PY2' || fail "satz questions does not list the open questions the transpile refuses:\n$(cat tmp/bud-open-q.json)"
+import json, sys
+rows = {q["subject"]: q for q in json.load(open(sys.argv[1]))["questions"]}
+assert rows["budget_amount"]["blocking"] and rows["budget_currency"]["blocking"], rows
+assert not rows["budget_email"]["blocking"] and rows["budget_email"]["default"] == "", rows["budget_email"]
+PY2
+rm -f tmp/bud/team/satz/open.satz
 "$satz" --config tmp/bud/team presets team.satz --format text --out - 2>/dev/null | grep -q 'kind: a workload estate' || fail "the presets report does not say the estate is a workload estate"
 "$satz" --config "$pt" presets simple-project.satz --format text --out - 2>/dev/null | grep -q 'kind: a workload estate' || fail "the presets report does not say the example is a workload estate"
 "$satz" --config "$pt" presets simple-project.satz --format json --out tmp/pt-presets.json >/dev/null 2>&1 || fail "the presets report of the example workload estate failed"
@@ -974,6 +991,9 @@ PY2
 sed 's|^  team_b.budget_amount .*||' "$nb/satz/team.satz" > "$nb/satz/open.satz"
 if "$satz" --config "$nb" transpile open.satz --apply --output "$PWD/tmp/named-open-hcl" > tmp/named-apply.txt 2>&1; then fail "apply on an estate with an open question of a named use was not refused"; fi
 grep -q 'apply refused: 2 question(s) unanswered — team_b.budget_amount (needs a value), team_b.budget_email' tmp/named-apply.txt || fail "the refusal does not name the open questions of the use:\n$(cat tmp/named-apply.txt)"
+"$satz" --config "$nb" transpile open.satz --check > tmp/named-open-check.txt 2>&1 && fail "the check transpiled an open question of a named use the transpile reads"
+grep -q 'front-end .*packs/project-budget.satz:[0-9]* *team_b.budget_amount' tmp/named-open-check.txt && grep -q 'question `team_b.budget_amount` is not answered' tmp/named-open-check.txt \
+  || fail "the check does not name the open question of the use:\n$(cat tmp/named-open-check.txt)"
 printf '120\n' | "$satz" --config "$nb" interview open.satz --accept-defaults > tmp/named-iv.txt 2>&1 || fail "satz interview failed on an estate with named uses:\n$(cat tmp/named-iv.txt)"
 grep -q '── team_b — packs/project-budget.satz ──' tmp/named-iv.txt && grep -q '✓ team_b.budget_amount = "120"' tmp/named-iv.txt && grep -q 'complete — every question is answered' tmp/named-iv.txt \
   || fail "the interview does not ask the use's question under its name:\n$(cat tmp/named-iv.txt)"
@@ -1387,15 +1407,17 @@ if "$satz" --config . transpile "$PWD/tmp/iv/open.satz" --apply --output "$PWD/t
 fi
 grep -q 'apply refused: 18 question(s) unanswered' tmp/iv/apply.txt || fail "the refusal must count the open questions:\n$(cat tmp/iv/apply.txt)"
 grep -q 'customer_id (needs a value)' tmp/iv/apply.txt || fail "the refusal must say which need a typed value"
-# the same estate, written without --apply: it binds no organization id, so no HCL code
-# reaches the disk for a plan to read, and the check still judges it
+# the same estate, written without --apply and checked: the open questions the transpile
+# reads refuse both, one error each at its question, and no HCL code reaches the disk (ADR 0114)
 if "$satz" --config . transpile "$PWD/tmp/iv/open.satz" --output "$PWD/tmp/iv/open-hcl" > tmp/iv/write.txt 2>&1; then
-  fail "an estate with no organization id was written under an organization with no id"
+  fail "an estate with open questions the transpile reads was written"
 fi
-grep -q 'no HCL code is written: `customer_organization_id` has no value' tmp/iv/write.txt || fail "the refusal must name the param:\n$(cat tmp/iv/write.txt)"
-grep -q -- '--greenfield' tmp/iv/write.txt || fail "the refusal must name the greenfield way"
+grep -q 'presets/estate-core.satz:[0-9]* *customer_organization_id' tmp/iv/write.txt && grep -q 'question `customer_organization_id` is not answered: "The organization id' tmp/iv/write.txt \
+  || fail "the refusal must name the open question at its line:\n$(cat tmp/iv/write.txt)"
+grep -q 'satz interview .*open.satz` asks it' tmp/iv/write.txt || fail "the refusal must name the interview"
 [ ! -e tmp/iv/open-hcl/main.tf ] || fail "main.tf was written although the transpile refused"
-"$satz" --config . transpile "$PWD/tmp/iv/open.satz" --check > /dev/null 2>&1 || fail "--check must still judge an estate whose identity is open"
+"$satz" --config . transpile "$PWD/tmp/iv/open.satz" --check > tmp/iv/open-check.txt 2>&1 && fail "--check judged an estate with open questions it reads clean"
+grep -q 'question `customer_shortname` is not answered' tmp/iv/open-check.txt || fail "--check must name each open question it reads:\n$(cat tmp/iv/open-check.txt)"
 if GOOGLE_APPLICATION_CREDENTIALS=/nonexistent "$satz" --config . bootstrap "$PWD/tmp/iv/open.satz" > tmp/iv/boot.txt 2>&1; then
   fail "bootstrap on an unanswered estate was not refused"
 fi

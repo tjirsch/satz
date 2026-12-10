@@ -80,8 +80,8 @@ pub(crate) fn named_pack(
         if p.ends_with(".yaml") || p.ends_with(".yml") {
             return perr(file_name, line, format!("use \"{}\": a pack is Satz — satz {} is the last release that converts the pre-Satz YAML dialect", p, crate::LAST_YAML_CONVERTING_RELEASE));
         }
-        let src = load(p).map_err(|e| PipelineError { file: file_name.to_string(), line, msg: e })?;
-        satz::parse(&src).map_err(|e| PipelineError { file: p.to_string(), line: e.line, msg: e.msg })
+        let src = load(p).map_err(|e| PipelineError { file: file_name.to_string(), line, msg: e, unanswered: Vec::new() })?;
+        satz::parse(&src).map_err(|e| PipelineError { file: p.to_string(), line: e.line, msg: e.msg, unanswered: Vec::new() })
     };
     let root = read(path)?;
     if !(root.is_pack && root.multiple) {

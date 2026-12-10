@@ -305,6 +305,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// A delegation whose estate account user group reads a param the estate declares `none`
+    /// and asks in a question of its own: unanswered, the transpile refuses at the question,
+    /// naming it — never the list's pattern on an empty address; answered, it transpiles, and
+    /// the questions report lists it open on the estate the transpile refuses (ADR 0114).
+    #[test]
+    fn an_unanswered_group_address_is_refused_at_its_question_not_by_the_pattern() {
+        let reg = crate::corpus::registry();
+        let resolver = crate::EstateResolver { registry: &reg };
+        let question = "\nquestion acme_admin_group {\n  prompt   = \"The address of the group that administers the shop delegation\"\n  reversal = edit\n  blast    = none\n}\n";
+        let src = central("open-group", "{ name = \"shop\" estate_account_user_group = acme_admin_group }", "", "  acme_admin_group = none\n") + question;
+        let e = satz_core::pipeline::compile_estate("e.satz", &src, &resolver, &presets).err().expect("the question is open");
+        assert_eq!((e.file.as_str(), e.unanswered.len()), ("e.satz", 1), "{:?}", e);
+        assert!(e.msg.starts_with("question `acme_admin_group` is not answered: \"The address of the group that administers the shop delegation\""), "{}", e.msg);
+        assert!(e.msg.contains("`satz interview e.satz`") && !e.msg.contains("pattern"), "{}", e.msg);
+        let answered = src.replace("acme_admin_group = none", "acme_admin_group = \"gcp-shop-admins@example.com\"");
+        satz_core::pipeline::compile_estate("e.satz", &answered, &resolver, &presets).unwrap_or_else(|e| panic!("answered: {}", e));
+        let (questions, _, env) = satz_core::pipeline::estate_questions("e.satz", &src, &presets).expect("the questions walk reads the open estate");
+        assert!(questions.iter().flat_map(|q| &q.questions).any(|q| q.subject == "acme_admin_group"));
+        assert!(!env.contains_key("acme_admin_group"), "no value: {:?}", env.get("acme_admin_group"));
+    }
+
     /// A delegation is an identity with its own interface; a delegated project is a
     /// Google project in the workload folder, or another parent the estate names, with the delegation's
     /// account on it, and its own interface. One account works in several projects, and a

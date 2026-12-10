@@ -13,6 +13,24 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**A question the transpile reads that is not answered refuses the transpile.** A param
+every file declares `none`, asked by a question that applies and bound by nothing, was read
+as the empty value: `""` reached a resource or a list's pattern, which refused it with a
+message about the empty value — the `delegations` pattern on
+`estate_account_user_group = ""` — or nothing refused it, and `project-budget` wrote
+`units = ""` and `currency_code = ""`. `satz transpile` (and `--check`, the language server,
+the MCP tools, `check-request`, `bootstrap`) now stops with one error per such question, at
+the question, before any other check:
+`question budget_amount is not answered: "…" — the transpile reads it (…) and no file gives it a value`.
+Find them with `satz questions <estate> --unanswered --format text --out -`: the rows
+marked `!` (`blocking`). What to write: answer each — `satz interview <estate>`,
+satz-studio's Decisions view, or the value in the estate's `params { }`. An estate `satz
+init` just wrote is interviewed before it transpiles. A question whose pack gives a default,
+`""` included, and one nothing reads refuse nothing. The plan does not move: an estate with
+such a question was refused at `transpile --apply` already.
+
 ### v0.128.0
 
 **An alert condition on a log-based metric whose filter restricts no `resource.type` is

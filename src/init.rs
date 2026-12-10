@@ -543,7 +543,7 @@ async fn org_estate(stated: crate::init_params::Stated, rc: &ToolConfig, force: 
             Err(why) => {
                 eprintln!("init: nothing could be derived from the sign-in — {}", why);
                 eprintln!(
-                    "      what you did not pass is written `none`; `satz bootstrap` names each one, and \
+                    "      what you did not pass is written `none`; `satz interview` asks each one, and \
                      `satz init` merges them in later."
                 );
                 (customer_id, customer_shortname, billing_account_infra, customer_organization_id, customer_domain, iac_user, None)
@@ -647,7 +647,14 @@ async fn write_org_estate(estate: &OrgEstate, c_id: &str, rc: &ToolConfig, chang
             if graph.is_none() {
                 println!("{}", crate::pack_graph::no_menu_note(presets_dir));
             }
-            println!("Generated estate: {} — next: `satz bootstrap {}.satz --dry-run`", path.display(), c_id);
+            // a value init could not derive is written `none`: the transpile refuses its
+            // question until it is answered, so the interview comes first
+            println!(
+                "Generated estate: {} — next: `satz interview {}.satz` answers what is still open (a transpile refuses a question it reads that is not answered), then `satz bootstrap {}.satz --dry-run`",
+                path.display(),
+                c_id,
+                c_id
+            );
         }
     }
     Ok(())

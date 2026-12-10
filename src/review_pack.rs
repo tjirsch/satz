@@ -338,10 +338,11 @@ pub(crate) fn review(
     // 5. it transpiles, and 9. everything the transpile itself checks — raw HCL, actions,
     //    required arguments — arrives as the messages the CLI and the editor already
     //    read. The transpile is internal, so it prints nothing: this report is the output.
+    // a question with no default stays open in the synthetic estate, and is named above
     let compiled = crate::pipeline_b_compile(
         &estate,
         tool_config,
-        runtime_config,
+        &crate::leaving_questions_open(runtime_config),
         crate::PrerequisiteFindings::Report,
         crate::FindingsOutput::Silent,
     );

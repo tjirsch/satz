@@ -503,11 +503,28 @@ of any type — a string, a number, a bool, a list — and only as a param's val
 - A read of a param no file gives a value — the estate binds nothing, every declaration is
   `none` — stops the transpile at the read, naming every declaration. Declared and read by
   nothing, it stops nothing.
-- A question in the declaring file that asks it makes it `blocking` instead (§6.14): `satz
-  questions` lists it, `transpile --plan` warns, `transpile --apply` and `bootstrap`
-  refuse, and the plain transpile reads it as the empty value — `""` where the param is the
-  whole value, nothing inside a text, a false condition, an empty list — so the estate
-  transpiles while it is being answered.
+- A question in the declaring file that applies and asks it makes it `blocking` instead
+  (§6.14): `satz questions` lists it, and a transpile that reads it stops with one error
+  per such question, at the question — after its walk and before anything is checked
+  against the param, so a list's pattern or a resource's arguments never judge a value
+  nobody gave:
+
+  ```text
+  error    front-end  packs/project-budget.satz:57  budget_amount
+      question `budget_amount` is not answered: "The monthly budget of the project, in whole units of the currency" — the transpile reads it (packs/project-budget.satz:123) and no file gives it a value. `satz interview acme.satz` asks it, so does satz-studio's Decisions view; or bind it in the estate's `params { … }`
+  ```
+
+  A question nothing reads stops nothing, and neither does one whose param another file
+  gives a default — `""` included (`empty = "…"`), which is a value. Every command that
+  transpiles refuses it the same way — `transpile`, `--check`, the language server's
+  markers, the MCP tools, `check-request` and `bootstrap`, whose `--dry-run` warns with
+  it. An edit that
+  proves itself by a transpile — `add-preset`, `remove-preset`, `add-entry`, `set-entry`,
+  `remove-entry`, `copy-interfaces`, and `review-preset`'s estate — and `merge-presets`'
+  comparison read an unanswered question as the empty value — `""` where the param is the
+  whole value, nothing inside a text, a false condition, an empty list: what they judge is
+  the edit, and the questions are the interview's. So does `bootstrap --greenfield` for
+  `customer_organization_id`, which it writes into the estate itself.
 - A param with no value is never in `variables.tf` or `terraform.tfvars`.
 - **Its shape is read from where it is read** — the shape `satz questions` reports and an
   answer is typed in (§6.14). An attribute of a resource gives its type in the provider
@@ -2405,8 +2422,12 @@ Composition follows from that: a choice between two packs is two booleans plus t
   the estate binds `web.vm_zone`. The decisions sheet has a section per use, headed
   `web — packs/vm.satz`, and the workbook a `use` column, empty for a question of a pack
   used without a name.
-- `bootstrap` and `transpile --apply` **refuse while a question is unanswered**;
-  `--dry-run` and `--plan` warn. `satz interview` asks and writes the answers —
+- A transpile **refuses a question it reads that is not answered** and asks a param no
+  file gives a value: one error per question, at the question, naming the param, its
+  prompt and how to answer it (§6.3). `satz questions` and `satz interview` read no
+  transpile and work on such an estate.
+- `bootstrap` and `transpile --apply` **refuse while a question is unanswered**, read or
+  not; `--dry-run` and `--plan` warn about one the transpile does not read. `satz interview` asks and writes the answers —
   [satz interview](interview.md).
 - `satz doc-presets` gives each pack a **Questions** section.
 - A question's `prompt` becomes the `description` of the generated
