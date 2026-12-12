@@ -351,7 +351,7 @@ shows every pack's notices with `severity` and `acknowledged`.
 
 **Interviewing a customer** is `satz_interview`: the open questions with their offers;
 `create: true` writes a new estate from `presets/estate-core.satz` first; `answers:
-{subject: value}` writes what was decided (a `oneof` takes the chosen option's name) and
+{subject: value}` writes what was decided (a `oneof` takes the chosen option's name, or `none` where the choice is not required) and
 `accept_defaults: true` writes every offer. Offer defaults as defaults, never invent a
 blocking answer, and repeat until `summary.complete`.
 
@@ -419,8 +419,8 @@ Over MCP, `satz_check_consumer` checks a workload estate's HCL against the inter
 workload estate's `use` lines read, each whole from `interfaces/outgoing/` into
 `interfaces/incoming/`, after checking that the estate transpiles with them. Access is
 delegated to a team by an entry of `delegations` in `presets/delegation.satz` — its estate
-account, state bucket and estate account user group — and
- one entry per delegated resource that names it: `delegated_folders`
+account, state bucket and estate account user group, which the delegation creates
+unless the entry says `create_group = false` and the directory provides it — and one entry per delegated resource that names it: `delegated_folders`
 (`presets/delegated-folders.satz`) or `delegated_projects`
 (`presets/delegated-projects.satz`). `satz_add_entry` adds an entry to any list a pack
 declares with `entries` — `{ list, fields }`, checked against the declaration — or a
@@ -440,7 +440,7 @@ The loop, in order:
    `config.toml` under that root with the estate files beside it; `satz_open` names one
    config and one `.satz`, and every later call works on that estate under its own
    config. Each listed estate carries its `deployment_mode`, or `refused` with the reason
-   `satz_open` would give. Its answer includes `runs_as`: the service account the estate's live tools
+   `satz_open` would give. Its answer includes `runs_as`: the estate account the estate's live tools
    run as. Call it again to move to the next estate; nothing else changes. An estate
    whose params do not parse, whose `deployment_mode` is neither `local` nor `cloud`, or
    whose cloud mode has no `svc_iac_account` or `infra_project_name`, is refused, naming the file and the reason — no tool can say which identity it runs
@@ -481,8 +481,10 @@ human's.
 Also available: `satz_check_presets` (is the pack library current, or forked?),
 `satz_merge_presets` (bring it up to date: forks a used pack that changed and repoints
 the estate, or adopts upstream in place with `adopt`), `satz_update_prerequisites` (the roles the
-estate's service account is missing for what it writes and the APIs its infrastructure
-project does not enable — it writes both unless `report_only`),
+estate account is missing for what it writes and the APIs its infrastructure
+project does not enable — it writes both unless `report_only`; a workload estate is not
+checked for roles: `needed_roles` and `needed_apis` list what the organization's estate
+grants and enables for it),
 `satz_review_preset` (judge a pack somebody wrote against the library's bar, messages
 anchored to file and line — offline and read-only),
 `satz_triage` (sort a Prowler export against what the estate claims), `satz_fmt` (the
@@ -538,7 +540,7 @@ each message's whole `message` is in the JSON, and the counts are of messages.
 | two branches of a choice are true | a `question oneof` has more than one option set |
 | a question names no local param | a question must travel with the param it answers |
 | `notices open — what a pack asks to be run once it is on (N)`, kind `notice` | a pack asks for a command to be run now; run the message's `fix`, then bind its `subject` — the param — `true` |
-| the estate account … lacks roles, kind `prerequisites` | a resource type the estate writes needs a role the estate does not grant its estate account; add the named role to that account's `google_organization_iam_member` list, or run the message's `fix`, `satz update-prerequisites <estate>` |
+| the estate account … lacks roles, kind `prerequisites` | an organization's estate only — a workload estate's missing role is Google's refusal at the apply. A resource type the estate writes needs a role the estate does not grant its estate account; add the named role to that account's `google_organization_iam_member` list, or run the message's `fix`, `satz update-prerequisites <estate>` |
 | … API(s) this estate's resources need are not enabled on the project their calls are billed to …, kind `prerequisites` | a resource type the estate writes is served by an API no `project_service` entry enables on the project its provider bills to — the project node it stands in, or the infrastructure project for everything else; add it to that project's list, or run the message's `fix`, `satz update-prerequisites <estate>` |
 | `packs on while a pack they need is off (N)`, kind `pack-requirement` | a pack is on and one it needs is off; the `fix` is the `satz add-preset` that switches the needed one on |
 | `"${{interface.x}}"`: no used interface folder has a value `x`, kind `interface-use` | no interface file the estate `use`s has a value `x`; the message lists what they have |
@@ -547,6 +549,7 @@ each message's whole `message` is in the JSON, and the counts are of messages.
 | the `hcl` block writes `${interface.<export>}`, kind `interface-use` | a passthrough cannot read the interface; write what needs the value as a resource, where satz replaces it |
 | `entries <param>: entry … has <field>, which is no field of this list` | a request file carries a field the list does not declare; the message lists its fields |
 | `entries <param>: entry … has <field> = "…", which the list's pattern … does not match` | the field's value is not of the form the list's `patterns` sets — `estate_account_user_group` of `delegations` is an address `<name>@<domain>`, and `display_name` of `delegated_projects`, the entry's name when left out, is 4 to 30 characters; write the value in that form, or give the entry a `display_name` that is |
+| ``question `<param>` is not answered: "<prompt>" — the transpile reads it …`` | a `none` param the transpile reads has no value; ask it with `satz_interview` and write the customer's answer — never guess one |
 | `N silenced (…)` in the last line | the estate or the operator's machine leaves those messages out of the printed output. They are all in `satz_transpile_check`'s `findings`, each carrying `silenced` with the tier and the reason — read them there rather than asking for them to be unsilenced |
 
 ## Hard rules

@@ -75,6 +75,57 @@ and the topic the workload pack creates inside the project are the workload's st
 resource is in both, and the workload estate imports nothing the organization created
 ([ADR 0101](adr/0101-a-delegation-is-two-packs-and-a-workload-estate-has-no-rights-check.md)).
 
+### One name, and where each file stands
+
+**The workload's name is the delegation's name**, and every other name on both sides is
+derived from it. Here it is `books`, the name of the use; a workload delegated with the
+library's packs (section 8) has no use, and its entries carry the name instead.
+
+| what | its name | who writes it |
+|---|---|---|
+| the delegation, an entry of `delegations` | `books` | the organization's estate |
+| its infrastructure project, estate account and state bucket | `acme-deploy-books`, `svc-deploy-books`, `acme-deploy-books-state` | `presets/delegation.satz`, from the name |
+| its interface folders | `delegation-books`, and `books-<interface>` for a named use, or `books` for an entry of `delegated_projects` or `delegated_folders` named like the delegation | the organization's transpile |
+| the organization's own delegation file, for a workload delegated with the library's packs (section 8) | `satz/delegations/<name>.satz`, `pack <name>` | the organization's team |
+| the workload repository | `acme-books`: the customer short name, then the workload's name | the workload's team |
+| the workload estate | `satz/books.satz`, `estate books`, its state under `books/state` | `satz init --from` |
+
+**The name is short.** Google takes a project id and a service account id of at most 30
+characters each, so `<customer_shortname>-deploy-<name>` leaves the name 22 characters less
+the short name — 18 for `acme` — and `svc-deploy-<name>` leaves it 19. Google refuses a
+longer one at the apply. A pack id and an estate name write a `-` of the name as `_`:
+`satz/delegations/ai-chat.satz` is `pack ai_chat`, the estate `ai_chat`.
+
+**The two repositories stand side by side**, each named after what it holds — the
+organization's `<customer_shortname>-<directory id>`, each workload's
+`<customer_shortname>-<workload>` — never one inside the other: a workload repository inside
+the organization's would be part of the organization's history and of what its
+`include_dirs` reach. Beside each other, `satz copy-interfaces books.satz --from
+../acme-C0example` reaches the organization's folders with a relative path that is the same
+on every machine.
+
+```text
+acme-C0example/                        the organization's repository
+  satz/C0example.satz                  the organization's estate
+  satz/delegations/chat.satz           the organization's own delegation file of the workload chat
+  satz/requests/payments.satz          a request file a workload's team sent (section 8)
+  packs/catalog-delegation.satz        a delegation pack fetched with satz get-pack
+  interfaces/outgoing/delegation-books/
+  interfaces/outgoing/books-project/
+acme-books/                            the workload repository
+  packs/catalog-workload.satz          the workload pack
+  satz/books.satz                      the workload estate
+  interfaces/incoming/delegation-books/
+  interfaces/incoming/books-project/
+```
+
+**`satz/delegations/` holds one file per workload, with no folder per workload**: the
+folder's listing is the list of the organization's own delegations, and a file is found by
+the workload's name. A fetched delegation pack stays in `packs/`, where `get-pack` writes it
+and `update-pack` and `origin.toml` find it; its use line carries the workload's name. A
+request file stays in `satz/requests/`: it is the workload team's, the delegation file the
+organization's.
+
 The procedure, in order:
 
 ![A swimlane of the procedure, the organization's team on the left and the workload's team on the right, each step numbered by its section: the workload's team writes the pack pair, finds the roles and makes the delegation pack reachable; the delegation pack crosses to the organization's team, which fetches it, reads it, writes the named use, reviews, plans and applies, and passes the interface folders on; the folders cross back, and the workload's team takes them in with satz copy-interfaces, signs in, plans and applies as the delegation's estate account. A dashed arrow from the last step back to finding the roles is section 7: a role is missing, so a new version of the delegation pack](delegated-workload-sequence.svg)
@@ -708,6 +759,73 @@ The transpile writes `interfaces/outgoing/delegation-payments/` and
 the workload's team writes its estate with `satz init --from` on both and builds as in
 section 6, reading `${{interface.payments.project_id}}`. A folder's interface gives
 `${{interface.<folder>.delegated_folder}}` to create projects under.
+
+**The organization's own delegation file.** A workload the library's packs almost fit — one
+role more on its folder, a value asked per workload — gets a pack of the organization's
+own, `satz/delegations/<workload>.satz`, named after the workload (section 1). It fills the
+library's lists through `contributes_delegations` and `contributes_delegated_folders` (or
+`contributes_delegated_projects`), declares its values as params with questions, and grants
+what the library's roles leave out. A delegated folder whose estate account creates projects
+and links them to the billing account is one: the link needs
+`resourcemanager.projects.createBillingAssignment` on the new project, which the folder's
+default roles do not carry.
+
+```
+// The folder "Chat", delegated to the team that runs the chat service; its workload
+// estate, in the repository acme-chat, creates one project per department in it.
+//
+//   use "satz/delegations/chat.satz" when use_delegated_folders
+
+pack chat version "1.0"
+
+params {
+  // The group whose members may act as the delegation's estate account; the directory
+  // provides it, so the delegation does not create it.
+  chat_admin_group = none
+  chat_folder_name = "Chat"
+
+  contributes_delegations = [
+    { name = "chat" estate_account_user_group = chat_admin_group create_group = false },
+  ]
+  contributes_delegated_folders = [
+    { name = "chat" delegation = "chat" display_name = chat_folder_name },
+  ]
+}
+
+question chat_admin_group {
+  prompt   = "The email address of the group whose members administer the chat estate"
+  why      = "Its members may act as the delegation's estate account. The directory provides the group; it exists before the apply."
+  reversal = edit
+  blast    = high
+}
+
+// Linking a new project to the billing account; on this folder alone.
+google_folder_iam_member {
+  folder = "${{google_folder.chat.name}}"
+  "serviceAccount:${{google_service_account.deploy_chat.email}}" = [
+    "roles/billing.projectManager",
+  ]
+}
+```
+
+Its `use` line is written by hand, right below the line of the library pack it contributes
+to and under the same condition, so switching delegated folders off takes it out with them —
+`satz add-preset` takes only the library's packs and refuses the file:
+
+```
+use "presets/delegated-folders.satz" when use_delegated_folders
+use "satz/delegations/chat.satz"     when use_delegated_folders
+```
+
+`satz interview C0example.satz` (satz-studio: Decisions) asks its questions and writes the
+answers into the estate's `params`; the address of the real group belongs there, never into
+the file. The pack's id is its file name, `-` written as `_`. `satz transpile C0example.satz
+--check` proves the file inside the estate; the transpile writes the interface folders
+`delegation-chat` and `chat`, and the plan shows the folder, the delegation and the one
+grant. It differs from a request file in who
+writes it and what it may hold: a request file is the workload team's and holds
+`contributes_*` params alone, which `satz check-request` holds it to; the delegation file is
+the organization's and may grant.
 
 **The written route.** The entries can be asked for in writing: the workload's team puts
 them into a small request file, checks it against a checkout of the organization's estate,
