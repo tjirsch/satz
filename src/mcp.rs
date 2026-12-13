@@ -309,6 +309,22 @@ pub(crate) struct TranspileArgs {
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub(crate) struct TranspileCheckArgs {
+    /// Estate file, e.g. `C0example.satz`. Omit to use the open estate
+    #[serde(default)]
+    pub estate: Option<String>,
+    /// The template's inputs bound for this run, as `satz_transpile` takes them
+    #[serde(default)]
+    pub inputs: std::collections::BTreeMap<String, String>,
+    /// Read every unanswered question as the empty value instead of refusing it: the check
+    /// of an edit on an estate that is still being answered, which judges the edit and
+    /// leaves the questions to the interview (ADR 0114). The transpile that writes the HCL
+    /// code still refuses them
+    #[serde(default)]
+    pub leave_questions_open: bool,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct CheckConsumerArgs {
     /// The project's configuration: a directory of `.tf` files under the server's root,
     /// relative to it or absolute
@@ -2033,7 +2049,7 @@ impl SatzMcp {
     )]
     async fn transpile_check(
         &self,
-        Parameters(args): Parameters<TranspileArgs>,
+        Parameters(args): Parameters<TranspileCheckArgs>,
     ) -> Result<Result<Json<CompileSummary>, CallToolResult>, McpError> {
         const SERVES: Option<&str> = Some("transpile");
         if let Err(r) = self.permits(Group::Read, SERVES) {
@@ -2043,7 +2059,7 @@ impl SatzMcp {
             Ok(v) => v,
             Err(r) => return Ok(Err(r)),
         };
-        let mut runtime = open.runtime.clone();
+        let mut runtime = if args.leave_questions_open { crate::leaving_questions_open(&open.runtime) } else { open.runtime.clone() };
         runtime.inputs = args.inputs.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         match crate::pipeline_b_generate(&estate, &open.tool, &runtime) {
             Ok(out) => Ok(Ok(Json(CompileSummary {

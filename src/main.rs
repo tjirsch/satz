@@ -221,6 +221,10 @@ pub(crate) enum Commands {
         /// the estate either transpiles or the error says why
         #[arg(long)]
         check: bool,
+        /// With --check: read every unanswered question as the empty value instead of
+        /// refusing it — the check of an edit on an estate still being answered (ADR 0114)
+        #[arg(long, requires = "check")]
+        leave_questions_open: bool,
         /// Bind an input of the template for this run, `<name>=<value>` (repeatable): the
         /// value a reader gives, winning over every file's binding; a number, a bool or a
         /// list is read as Satz writes one, a string as written
@@ -1448,7 +1452,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     org_write::refuse(&cmd_choice, &tool_config, &runtime_config)?;
 
     match cmd_choice {
-        Commands::Transpile { input, output, schema_dir, print_variables, plan, apply, scan, check, inputs, format } => {
+        Commands::Transpile { input, output, schema_dir, print_variables, plan, apply, scan, check, leave_questions_open, inputs, format } => {
+            if leave_questions_open {
+                runtime_config = leaving_questions_open(&runtime_config);
+            }
             runtime_config.inputs = parse_inputs(&inputs)?;
             let input_path = estate_path(PathBuf::from(&input), &runtime_config);
             if let Some(sd) = &schema_dir {
