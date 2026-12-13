@@ -1348,7 +1348,7 @@ params {
 
 | list | key | fields |
 |---|---|---|
-| `delegations` | `name` | `name` (the delegation's name — lowercase letters, digits and `-`, starting with a letter), `estate_account_user_group` (the address of the estate account user group, `<name>@<domain>`), `apis` (the APIs of its infrastructure project; the six below when left out), `billing_roles` (its roles on the billing account; `["roles/billing.user"]` when left out), `create_group` (whether the pack creates the group; `true` when left out, `false` for a group the directory provides) |
+| `delegations` | `name` | `name` (the delegation's name — lowercase letters, digits and `-`, starting with a letter), `estate_account_user_group` (the address of the estate account user group, `<name>@<domain>`), `group_display_name` (the group's display name; the address when left out — stated, not derived, because a directory's naming rule is the customer's: `gcp-shop-admins` for the short form), `apis` (the APIs of its infrastructure project; the six below when left out), `billing_roles` (its roles on the billing account; `["roles/billing.user"]` when left out), `create_group` (whether the pack creates the group; `true` when left out, `false` for a group the directory provides) |
 
 The list's patterns hold the fields: a `name` outside `[a-z][a-z0-9-]*` and an
 `estate_account_user_group` that is not `<name>@<domain>` — `gcp-shop-admins`, or
