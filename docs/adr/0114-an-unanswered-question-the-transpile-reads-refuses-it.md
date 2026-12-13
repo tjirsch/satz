@@ -66,6 +66,11 @@ Two kinds of caller leave the questions open (`LeftOpen` in `crates/satz-core/sr
   reads every open question as the empty value: a pack switched on brings questions the
   interview asks next, and refusing the switch for them would leave no order in which an
   estate can be built.
+- **A program's check of its own edit** — satz-studio's check after a write, through
+  `satz_transpile_check { leave_questions_open: true }` or `satz transpile --check
+  --leave-questions-open` (added 2026-12-14): an answer written in the Decisions view
+  leaves the next questions open, and refusing the write for them would roll every answer
+  back.
 - **A command that answers the question itself** — `bootstrap --greenfield`, which writes
   `customer_organization_id` once the organization exists — leaves that one open.
 

@@ -1418,6 +1418,11 @@ grep -q 'satz interview .*open.satz` asks it' tmp/iv/write.txt || fail "the refu
 [ ! -e tmp/iv/open-hcl/main.tf ] || fail "main.tf was written although the transpile refused"
 "$satz" --config . transpile "$PWD/tmp/iv/open.satz" --check > tmp/iv/open-check.txt 2>&1 && fail "--check judged an estate with open questions it reads clean"
 grep -q 'question `customer_shortname` is not answered' tmp/iv/open-check.txt || fail "--check must name each open question it reads:\n$(cat tmp/iv/open-check.txt)"
+# the check of an edit leaves the questions to the interview: it judges the edit alone
+"$satz" --config . transpile "$PWD/tmp/iv/open.satz" --check --leave-questions-open > tmp/iv/open-left.txt 2>&1 \
+  || fail "--check --leave-questions-open refused the open questions:\n$(cat tmp/iv/open-left.txt)"
+"$satz" --config . transpile "$PWD/tmp/iv/open.satz" --leave-questions-open > tmp/iv/open-left-write.txt 2>&1 \
+  && fail "--leave-questions-open was taken without --check: a transpile that writes the HCL code refuses open questions"
 if GOOGLE_APPLICATION_CREDENTIALS=/nonexistent "$satz" --config . bootstrap "$PWD/tmp/iv/open.satz" > tmp/iv/boot.txt 2>&1; then
   fail "bootstrap on an unanswered estate was not refused"
 fi
