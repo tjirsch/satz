@@ -5653,7 +5653,8 @@ pub(crate) fn satz_org_policy_bodies(
 }
 
 /// The written files as sorted lines, for comparing two transpiles of one estate.
-/// `prerequisites` is what that transpile does with a missing role or API: `merge-presets`,
+/// `findings` is whether its messages print: a run that transpiles one estate several
+/// times prints them once. `prerequisites` is what that transpile does with a missing role or API: `merge-presets`,
 /// which writes those at its end, passes `Quiet`, so a transpile before that step does not
 /// refuse on the gap the step is there to close.
 pub(crate) fn transpile_sorted_b(
@@ -5661,8 +5662,9 @@ pub(crate) fn transpile_sorted_b(
     tool_config: &ToolConfig,
     runtime_config: &ToolConfig,
     prerequisites: PrerequisiteFindings,
+    findings: FindingsOutput,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let out = pipeline_b_compile(input, tool_config, &leaving_questions_open(runtime_config), prerequisites, FindingsOutput::Stderr)?;
+    let out = pipeline_b_compile(input, tool_config, &leaving_questions_open(runtime_config), prerequisites, findings)?;
     fn sorted(s: &str) -> String {
         let mut lines: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
         lines.sort_unstable();

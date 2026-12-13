@@ -2713,7 +2713,9 @@ impl SatzMcp {
                        and format changes silently, and for a pack the estate USES that changed semantically \
                        fork it to `X.local.satz` and repoint the estate — proving the repoint by transpile \
                        identity. `adopt` takes upstream in place for the packs named (`all` for every pack \
-                       merely behind) and reports the emission delta instead. `report_only` writes nothing. \
+                       merely behind). What the run does to the transpiled output is a `warning` and an \
+                       `emission-delta` event, never a refusal. `report_only` writes nothing and previews \
+                       that delta by merging in a copy of the estate's folder. \
                        It writes the commented `use` line for a pack the library has and the estate names \
                        nowhere, and last writes the roles and APIs the estate's packs need, as \
                        `satz_update_prerequisites` does (a `prerequisites` event). The answer is the run as events in walk order, plus the counts and `attention`, which \
