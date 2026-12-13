@@ -195,7 +195,7 @@ and in the maintainer's notes. Nothing in this file names a customer.
   neither, so a page reaching the public site is a decision and so is a page not
   reaching it. The MENU is the same kind of decision: `NAV_ORDER` names every
   page in reading order — `satz`, `tutorials`, `glossary`, `language`, `library`, `changelog`,
-  `workflows`, `interview`, `mcp`, `examples`, `housekeeping`, `competitive`,
+  `contracts`, `workflows`, `interview`, `mcp`, `examples`, `housekeeping`, `competitive`,
   `llms` — and a
   page it does not name fails the build rather than being appended
   alphabetically. The tutorials are one category: `docs/tutorials.md` is the menu's
