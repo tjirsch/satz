@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.132.0
 
 **`merge-presets --report-only` exits non-zero when the merge would break the estate.** A
 report-only run whose walk would write anything now makes the merge in a copy of the
