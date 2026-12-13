@@ -2071,9 +2071,18 @@ grep -q 'prerequisite written: roles/storage.admin' tmp/prq-merge.txt \
 # The pack's next version adds a topic, whose role and API the estate does not declare.
 (cd tmp/prq && git add -A && git -c user.name=smoke -c user.email=smoke@example.com commit -qm prerequisites)
 prq_pack 1.1 '\ngoogle_pubsub_topic {\n  logs {\n    name    = "acme-logs"\n    project = "acme-infra-001"\n  }\n}\n' > tmp/prq/pristine/logs.satz
+# A report-only run says what the merge would change in the output before anything is
+# written: it merges in a copy of the estate's folder.
+"$satz" --config tmp/prq/config.toml merge-presets --pristine-dir tmp/prq/pristine --adopt logs --report-only > tmp/prq-preview.txt 2>&1 || true
+grep -q 'what this merge would change in the transpiled output' tmp/prq-preview.txt \
+  || fail "a report-only run did not preview the change in the output:\n$(cat tmp/prq-preview.txt)"
+grep -q '+ google_pubsub_topic.logs' tmp/prq-preview.txt || fail "the preview did not name the added topic:\n$(cat tmp/prq-preview.txt)"
+grep -q 'pack logs version "1.0"' tmp/prq/presets/logs.satz || fail "the report-only run wrote the pack"
+[ -z "$(cd tmp/prq && git status --porcelain -- yaml presets)" ] || fail "the report-only run changed the estate or its packs:\n$(cd tmp/prq && git status --porcelain)"
 # an adoption asks for a plan, so the run exits 1; the report is the check
 "$satz" --config tmp/prq/config.toml --validation error merge-presets --pristine-dir tmp/prq/pristine --adopt logs > tmp/prq-adopt.txt 2>&1 || true
 grep -q 'adopted logs.satz in place' tmp/prq-adopt.txt || fail "the pack was not adopted:\n$(cat tmp/prq-adopt.txt)"
+grep -q 'what this merge changed in the transpiled output' tmp/prq-adopt.txt || fail "the adoption did not show the change in the output:\n$(cat tmp/prq-adopt.txt)"
 grep -q 'prerequisite written: roles/pubsub.editor' tmp/prq-adopt.txt \
   || fail "merge-presets did not write the role the adopted pack needs:\n$(cat tmp/prq-adopt.txt)"
 grep -q 'prerequisite written: pubsub.googleapis.com' tmp/prq-adopt.txt \
@@ -2121,6 +2130,40 @@ rm tmp/prq/presets/action.py
 cmp -s tmp/prq/pristine/action.py tmp/prq/presets/action.py || fail "get-presets did not install the Python file:\n$(cat tmp/prq-get-py.txt)"
 [ -e tmp/prq/presets/.DS_Store ] || [ -e tmp/prq/presets/__pycache__ ] && fail "get-presets copied a hidden file or __pycache__"
 grep -q 'forked logs\|estate edit' tmp/prq-again.txt && fail "a second merge-presets edited the estate again:\n$(cat tmp/prq-again.txt)"
+
+step "merge-presets proves a repoint alone and warns, without rolling back, when the rest of the run changes the output"
+# The estate uses `a` and `b`; a stale fork of `b` lies beside it, unused. Upstream changes
+# both: `a` is forked and repointed, `b`'s pristine copy is refreshed beside its fork — and
+# the estate reads that copy, so its output moves. The repoint stands; the move is a warning.
+rm -rf tmp/emi && mkdir -p tmp/emi/yaml tmp/emi/presets tmp/emi/pristine
+cp -R "$root/tests/schemas" tmp/emi/schemas
+sed 's/^yaml_dir = .*/yaml_dir = "yaml"/' tmp/prq/config.toml > tmp/emi/config.toml
+emi_pack() { # $1 name, $2 version, $3 location
+  printf '// A bucket.\npack %s version "%s"\n\ngoogle_storage_bucket {\n  %s {\n    name     = "acme-%s"\n    project  = "acme-infra-001"\n    location = "%s"\n  }\n}\n' "$1" "$2" "$1" "$1" "$3"
+}
+emi_pack a 1.0 EU > tmp/emi/pristine/a.satz
+emi_pack b 1.0 EU > tmp/emi/pristine/b.satz
+: > tmp/emi/pristine/dropped-files.txt
+"$satz" --config tmp/emi/config.toml get-presets --pristine-dir tmp/emi/pristine > tmp/emi-get.txt 2>&1 \
+  || fail "get-presets failed:\n$(cat tmp/emi-get.txt)"
+cp tmp/emi/presets/b.satz tmp/emi/presets/b.local.satz
+printf 'estate emi\n\nparams {\n  customer_organization_id = "123456789012"\n  billing_account_infra    = "012345-6789AB-CDEF01"\n  svc_iac_account          = "svc-iac-001"\n  infra_project_name       = "acme-infra-001"\n}\n\nterraform {\n  backend {\n    local { path = "terraform.tfstate" }\n  }\n}\n\nproviders {\n  google {\n    alias   = "google"\n    project = "acme-infra-001"\n    region  = "europe-west3"\n  }\n}\n\nuse "presets/a.satz"\nuse "presets/b.satz"\n' > tmp/emi/yaml/emi.satz
+grep -q '^use "presets/b.satz"$' tmp/emi/yaml/emi.satz || fail "the fixture estate does not use b:\n$(cat tmp/emi/yaml/emi.satz)"
+"$satz" --config tmp/emi/config.toml transpile emi.satz --check > tmp/emi-check.txt 2>&1 \
+  || fail "the fixture estate does not transpile:\n$(cat tmp/emi-check.txt)"
+(cd tmp/emi && git init -q && git add -A && git -c user.name=smoke -c user.email=smoke@example.com commit -qm estate)
+emi_pack a 1.1 US > tmp/emi/pristine/a.satz
+emi_pack b 1.1 US > tmp/emi/pristine/b.satz
+"$satz" --config tmp/emi/config.toml merge-presets --pristine-dir tmp/emi/pristine --report-only > tmp/emi-preview.txt 2>&1 || true
+grep -q 'this merge would change what the estate writes' tmp/emi-preview.txt \
+  || fail "the preview did not warn that the output moves:\n$(cat tmp/emi-preview.txt)"
+# a fork asks for a look, so the run exits 1; the report is the check
+"$satz" --config tmp/emi/config.toml merge-presets --pristine-dir tmp/emi/pristine > tmp/emi-merge.txt 2>&1 || true
+grep -q 'rolled back' tmp/emi-merge.txt && fail "the run rolled back a good repoint:\n$(cat tmp/emi-merge.txt)"
+grep -q 'forked a.satz -> a.local.satz' tmp/emi-merge.txt || fail "a was not forked:\n$(cat tmp/emi-merge.txt)"
+grep -q 'estate edit verified: transpiled output identical' tmp/emi-merge.txt || fail "the repoint was not proven:\n$(cat tmp/emi-merge.txt)"
+grep -q 'this merge changed what the estate writes' tmp/emi-merge.txt || fail "the run did not warn that the output moved:\n$(cat tmp/emi-merge.txt)"
+grep -q 'location = "US"' tmp/emi/presets/b.satz || fail "b's pristine copy was not refreshed:\n$(cat tmp/emi-merge.txt)"
 
 step "merge-presets removes what the library dropped, forks what the estate still uses, keeps forks and names a foreign file"
 # Four packs and a page arrive: `gone` the estate uses, `spare` and its page it does not,

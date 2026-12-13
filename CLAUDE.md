@@ -114,7 +114,9 @@ and in the maintainer's notes. Nothing in this file names a customer.
   `X.diff.satz` the current adoption delta, rewritten on every merge. A preset
   an estate INCLUDES never changes silently: a semantic upstream change
   (transpiled canonical form differs) auto-forks and repoints the estate with a
-  transpile-identity proof; comment/format churn upgrades silently. Pack
+  transpile-identity proof of the repoint alone; what the rest of the run does to the
+  output is a warning, previewed by `--report-only` in a copy (ADR 0115);
+  comment/format churn upgrades silently. Pack
   versions live IN-FILE; filenames carry only framework versions. Never
   `.local.<n>.satz`. A pack in `presets/` or `packs/` that differs from its text
   at the last release tag in anything but comments and layout — what it writes, a

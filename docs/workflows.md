@@ -2064,6 +2064,14 @@ only as a fork the run reports.** When upstream has moved *semantically*, it
 preserves your current content as `X.local.satz`, repoints the estate's `use` at
 that fork, proves the repoint by transpile identity, refreshes the pristine
 `X.satz`, and writes `X.diff.satz` — the exact delta adopting upstream would make.
+The proof covers the repoint alone: every other write of the run waits until it stands.
+What the whole run then does to the transpiled output — an adoption, an artifact the
+transpile reads, a pristine copy the estate still uses beside its fork — is a **warning**
+with the resources that move, never a refusal (ADR 0115): read it, transpile, and plan.
+`--report-only` says the same before anything is written: it makes the merge in a copy of
+the estate's folder (without `.git`, the HCL folder and the schemas) and prints "what this
+merge would change in the transpiled output". Every path the merge reads or writes must lie
+inside the folder of `config.toml` for that copy; one outside it is refused by name.
 A change of comments and formatting alone is taken in place, without a fork. Every file of the
 library that is not a pack — the docs, the catalogs and other data, the `.txt` lists,
 the scripts a pack's action runs, shell or Python — is upstream's: it is replaced by upstream's copy
@@ -2200,7 +2208,8 @@ satz --config <estate-dir> merge-presets --adopt CIS-GCP-Foundation-4.0
 ```
 
 It overwrites the pristine name in place, leaves the estate's `use` alone, and prints
-the **HCL code** delta — which resources appear or disappear, by address. `--adopt
+the **HCL code** delta — which resources appear or disappear, by address, and how many
+other lines move; the `--report-only` run before it prints the same delta from a copy. `--adopt
 all` does every pack that is merely BEHIND, and refuses one that differs at the
 *same* version: that is an edit, and it has to be named. A fork+repoint needed in the
 same run is **deferred** to a separate run: the repoint is proven by transpile
@@ -2243,7 +2252,9 @@ upstream would change. Read the diff; adopt when you are ready by pointing the
 estate's `use` back at the pristine name and deleting the fork.
 
 Exit code is non-zero when anything needs attention — a fork was created, a fork's
-upstream moved, or a repoint was refused. That is the CI signal.
+upstream moved, a repoint was refused, or the estate does not transpile after the merge
+(for `--report-only`: would not, or the preview could not run). A change in the
+transpiled output alone is a warning and exits zero. That is the CI signal.
 
 #### The estate runs a fork already
 

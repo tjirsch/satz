@@ -3104,6 +3104,10 @@ Suffix carries meaning; the tooling enforces it.
   forked: a pack the estate uses only through another pack ("fork it by hand"), and an
   estate with uncommitted changes; an existing `.local.satz` gets its pristine tracked and
   its `.diff.satz` refreshed; `--adopt <stem|all>` upgrades in place.
+- The repoint is proven by transpile identity, and only the repoint. What the whole run
+  does to the transpiled output is a warning naming the resources that move; an estate
+  that no longer transpiles afterwards needs attention. `--report-only` previews both in a
+  copy of the estate's folder (ADR 0115).
 - A file the library lists in its `dropped-files.txt` is removed, or forked and the
   estate repointed when the estate uses it; the `.diff.satz` of a dropped pack is
   removed, its `.local.satz` kept. Any other file in `presets/` that is not the

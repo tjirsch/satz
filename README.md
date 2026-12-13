@@ -1709,7 +1709,9 @@ the **emission** delta (which resources appear or disappear) rather than the pre
 diff. `--adopt all` covers every pack that is only BEHIND and refuses one that differs
 at the same version, which is an edit and needs `--adopt <stem>`. A fork+repoint needed in
 the same run is DEFERRED: the repoint is checked by transpile identity, which an
-adoption changes. To adopt an existing fork instead, point the
+adoption changes. The identity covers the repoint alone; what the whole run does to the
+transpiled output is a warning with the resources that move, never a rollback, and
+`--report-only` previews it by merging in a copy of the estate's folder (ADR 0115). To adopt an existing fork instead, point the
 `use` back at the pristine name and delete `X.local.satz` (the next run removes the
 orphaned diff); `--adopt <stem>` naming a pack the estate runs as its fork updates the
 pristine copy beside it, leaves the fork and the `use` line alone, and prints that edit. Presets *not*

@@ -13,6 +13,21 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**`merge-presets --report-only` exits non-zero when the merge would break the estate.** A
+report-only run whose walk would write anything now makes the merge in a copy of the
+estate's folder and compares the output (ADR 0115). It sets `attention` — exit 1, a failed
+outcome in satz-studio — when the estate would no longer transpile after the merge, when
+the merge would be refused, or when the copy cannot be made because a path the merge reads
+or writes (`yaml_dir`, `presets_dir`, `packs_dir`, `interfaces_dir`, `include_dirs`, the
+estate) lies outside the folder of `config.toml`. Find it with `satz merge-presets
+--report-only`: the `WARNING` line names the reason. What to write: for a broken estate,
+fix the pack or the estate it names before merging; for a path outside the folder, move it
+inside, or run the merge without `--report-only` on a clean git tree, where `git checkout`
+is the undo. The plan does not move. A change in the output alone is a warning and exits
+zero.
+
 ### v0.130.0
 
 **A question the transpile reads that is not answered refuses the transpile.** A param
