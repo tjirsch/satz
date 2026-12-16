@@ -2006,7 +2006,7 @@ resource "google_project_iam_member" "fresh_writer" {
     #[tokio::test]
     async fn adopting_groups_leaves_a_group_the_directory_owns_alone() {
         use crate::project::tests::{central, emitted, presets};
-        let delegations = "{ name = \"shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" }, { name = \"rag\" estate_account_user_group = \"gcp-rag-admins@example.com\" create_group = false }";
+        let delegations = "{ name = \"shop\" infrastructure_project_id = \"da1b2-shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" }, { name = \"rag\" infrastructure_project_id = \"da1b2-rag\" estate_account_user_group = \"gcp-rag-admins@example.com\" create_group = false }";
         let (out, _) = emitted(&central("adopt-groups", delegations, "", ""), &presets);
         let mut live = fake();
         live.groups.insert("gcp-shop-admins@example.com".into(), "groups/00shop".into());

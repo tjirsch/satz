@@ -13,6 +13,25 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
+### Unreleased
+
+**An entry of `delegations` without `infrastructure_project_id` is refused** (`delegation`
+3.0, ADR 0117). A delegation's infrastructure project id is no longer derived from the
+customer's short name: `satz add-entry` draws `d<four random letters and digits>-<name>` and
+writes it into the entry, and the estate account's id is `svc-estate` unless the entry says
+otherwise. satz prints `entries delegations: entry `<name>` has no `infrastructure_project_id``.
+Find the entries with `grep -n "delegations" satz/*.satz` and, in a request file,
+`contributes_delegations`. What to write: in every entry that exists, its current ids —
+
+```satz-fragment
+{ name = "shop" infrastructure_project_id = "acme-deploy-shop" estate_account_id = "svc-deploy-shop" estate_account_user_group = "gcp-shop-admins@example.com" }
+```
+
+with the estate's `customer_shortname` in place of `acme`. The plan does not move: the
+project, its account and its state bucket keep their names. A workload estate reads the same
+values from its interface folder. A new entry is added with `satz add-entry`, or written by
+hand with an id of its own; a `name` is at most 24 characters.
+
 ### v0.132.0
 
 **`merge-presets --report-only` exits non-zero when the merge would break the estate.** A
@@ -2089,6 +2108,7 @@ the private history recorded them.
 
 | pack | version | date | change |
 |---|---|---|---|
+| `delegation` | 3.0 | 2026-12-16 | an entry of `delegations` states `infrastructure_project_id`, and `estate_account_id` defaults to `svc-estate`: a new delegation's infrastructure project is `d<four random letters and digits>-<name>`, drawn by `satz add-entry` and written into the entry (`generated` of the `entries` statement), its account `svc-estate`, its bucket `<infrastructure_project_id>-state`. The customer's short name is no longer part of the id, which leaves a delegation's name 24 of the 30 characters; a name is at most 24 characters. An entry without `infrastructure_project_id` is refused (ADR 0117; BREAKING, see Breaking changes). An existing delegation states its ids and its plan does not move |
 | `delegation` | 2.5 | 2026-12-13 | an entry of `delegations` may state `group_display_name`, the display name of the estate account user group the pack creates; left out it is the group's address. The fixed name "Estate account user group of the delegation <name>" is gone — it repeated the description. The plan moves: each created group's `display_name` is updated in place to its address (or the stated name); no group is replaced and no member changes |
 | `project_cis_log_alerts` | 1.2 | 2026-12-09 | alert filters pin resource.type; 1.1 could not be applied (Error 400). A plan creates the 8 policies; metrics and channel unchanged. Each condition filter ends in `AND resource.type="<type>"` — `global` for 2.5–2.9, `gcs_bucket` for 2.11 — and the 2.10 and 2.12 policies carry two conditions joined by `OR`, `gce_network` and `global`, `cloudsql_database` and `global` |
 | `delegation` | 2.4 | 2026-12-09 | an entry of `delegations` may say `create_group = false` for an estate account user group the directory provides, synced from another identity provider for one: no `google_cloud_identity_group` is written for it, the grants go to the address and wait for no group, and removing the entry leaves the group alone. The group exists before the apply that adds the entry. Entries without the field are unchanged (`create_group = true`); the plan does not move |

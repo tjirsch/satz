@@ -69,6 +69,9 @@ futures-util = "0.3.34"
 # the privacy shapes `review-preset` judges a pack by (`src/privacy_shapes.rs`): the
 # gate script's rules, matched byte for byte as its `grep -E` matches them
 regex = "1.13"
+# the random part of a field an `entries` declaration generates (`satz add-entry`), drawn
+# from the operating system
+getrandom = "0.4.4"
 
 [dev-dependencies]
 # the workbook test opens the xlsx package; the same zip rust_xlsxwriter writes with

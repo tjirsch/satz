@@ -5,6 +5,6 @@ pack requests_payments version "1.0"
 
 params {
   contributes_event_topics = [
-    { name = "payments" retention = "86400s" },
+    { name = "payments" code = "t3p8w" retention = "86400s" },
   ]
 }

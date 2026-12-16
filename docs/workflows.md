@@ -1153,7 +1153,7 @@ it names the delegation whose estate account works in it — one entry of `deleg
 ```
 params {
   delegations = [
-    { name = "payments" estate_account_user_group = "payments-owners@example.com" },
+    { name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" },
   ]
   delegated_projects = [
     { name = "payments" delegation = "payments" },
@@ -1175,8 +1175,8 @@ params, are held to the same declaration and are kept only when the estate trans
 inside the changed entry is not kept.
 
 Per entry of `delegations` the base declares the delegation's infrastructure project
-`{customer_shortname}-deploy-payments`, inside it the estate account
-`svc-deploy-payments` and the state bucket, the estate account user group at the entry's
+`da1b2-payments` — the `infrastructure_project_id` `satz add-entry` drew — inside it the estate account
+`svc-estate` and the state bucket, the estate account user group at the entry's
 `estate_account_user_group` address, created empty, and the grants (the group reads that project and may act as the estate account), and publishes the interface `delegation-payments`.
 Per entry of `delegated_projects` the preset declares the Google project
 `{customer_shortname}-payments-001` under `delegated_projects_folder` — the workload
@@ -1313,7 +1313,7 @@ A workload that creates Google projects and folders — with templates of its ow
 OpenTofu or in Satz, each with its own state — runs as an estate account of its own, never
 as the organization's estate account. `presets/delegation.satz` creates it per entry of
 `delegations`: the delegation's infrastructure project, inside it the estate account
-`svc-deploy-<name>` and the bucket its states live in. Each entry of
+`svc-estate` and the bucket its states live in. Each entry of
 `delegated_folders` in `presets/delegated-folders.satz` is a folder the pack creates for
 one delegation, under the workload
 folder or the parent the entry names, and the account's roles are granted on that folder

@@ -805,9 +805,11 @@ pub(crate) enum Commands {
     },
     /// Add one entry to a list a pack declares with `entries` — a delegation, a delegated
     /// folder or project, a subnet, a budget: `satz add-entry <estate> delegated_projects
-    /// name=payments delegation=payments budgets=true`. Checked against the declaration (its fields,
-    /// their patterns, the key new), written into the estate's params, and the estate is
-    /// transpiled and restored when it does not transpile. `satz interfaces` lists the lists.
+    /// name=payments delegation=payments budgets=true`. A field the declaration generates and the
+    /// call leaves out is drawn from its template (a delegation's `infrastructure_project_id`).
+    /// Checked against the declaration (its fields, their patterns, the key new), written into
+    /// the estate's params, and the estate is transpiled and restored when it does not
+    /// transpile. `satz interfaces` lists the lists.
     AddEntry {
         /// Estate file (.satz, inside yaml_dir if relative)
         input: String,
@@ -7901,7 +7903,7 @@ mod prerequisite_findings_speak {
     /// found. The same estate as an organization's is judged in full.
     #[test]
     fn a_workload_estate_has_no_role_check_and_keeps_its_own_projects_api_check() {
-        let params = [("infra_project_name", "acme-deploy-shop"), ("svc_iac_account", "svc-deploy-shop")];
+        let params = [("infra_project_name", "da1b2-shop"), ("svc_iac_account", "svc-estate")];
         let env: satz_core::pipeline::Env = params.iter().map(|(k, v)| ((*k).to_string(), serde_yaml::Value::from(*v))).collect();
         let providers_tf = format!(
             "{}provider \"google\" {{\n  alias = \"project_p\"\n  project = \"acme-shop-dev\"\n  billing_project = \"acme-shop-dev\"\n  user_project_override = true\n}}\n",
@@ -7919,9 +7921,9 @@ mod prerequisite_findings_speak {
         let f = run(true);
         let text = f.iter().map(|x| x.message.as_str()).collect::<Vec<_>>().join("\n");
         assert!(text.contains("storage.googleapis.com on acme-shop-dev — needed by google_storage_bucket"), "{}", text);
-        assert!(!text.contains("on acme-deploy-shop") && !text.contains("roles/"), "{}", text);
+        assert!(!text.contains("on da1b2-shop") && !text.contains("roles/"), "{}", text);
         let f = run(false);
-        assert!(says(&f, "billingbudgets.googleapis.com on acme-deploy-shop") && says(&f, "lacks roles"), "{:?}", f.iter().map(|x| &x.message).collect::<Vec<_>>());
+        assert!(says(&f, "billingbudgets.googleapis.com on da1b2-shop") && says(&f, "lacks roles"), "{:?}", f.iter().map(|x| &x.message).collect::<Vec<_>>());
     }
 
     /// No `providers.tf` — its emission failed, which is its own message — is no

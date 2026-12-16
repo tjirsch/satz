@@ -44,8 +44,8 @@ params {
   // labeled by `name`. `billing` leaves `retention` out and takes the list's
   // default; only `orders` carries a `subscription`, so only it gets one.
   event_topics = [
-    { name = "orders" retention = "86400s" subscription = "orders-audit" },
-    { name = "billing" },
+    { name = "orders" code = "t4k9q" retention = "86400s" subscription = "orders-audit" },
+    { name = "billing" code = "t7m2x" },
   ]
 }
 
@@ -257,11 +257,14 @@ google_project {
 // --- `entries`: what a project may add to a list, and each entry's shape — checked at
 //     every transpile, and by `satz check-request` on a project's file before it is used.
 //     `defaults` fills a field an entry leaves out, before anything reads the list — with a
-//     value, or with another field of the same entry, `each.<field>`.
+//     value, or with another field of the same entry, `each.<field>`. `generated` is what
+//     `satz add-entry` writes into an entry that leaves the field out — the entry's fields
+//     and `{random<N>}` random letters and digits — and every entry carries it as written.
 entries event_topics {
   key         = "name"
-  fields      = ["name", "retention", "subscription", "dead_letter"]
-  patterns    = { name = "[a-z][a-z0-9-]*" retention = "[0-9]+s" dead_letter = "[a-z][a-z0-9-]*" }
+  fields      = ["name", "code", "retention", "subscription", "dead_letter"]
+  patterns    = { name = "[a-z][a-z0-9-]*" code = "t[a-z0-9]{{4}}" retention = "[0-9]+s" dead_letter = "[a-z][a-z0-9-]*" }
+  generated   = { code = "t{random4}" }
   defaults    = { retention = "604800s" dead_letter = each.name }
   description = "A Pub/Sub topic in the infrastructure project"
 }

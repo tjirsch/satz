@@ -44,7 +44,7 @@ params {
   // `presets/delegated-folders.satz`.
   use_delegation            = true
   use_delegated_folders     = true
-  delegations               = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
+  delegations               = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
   delegated_folders         = [{ name = "shop" delegation = "shop" display_name = "Shop" }]
 }
 

@@ -107,6 +107,8 @@ guid32 6e81e7339e7f474a85f0385c097f7f52
 guid32 2041288cb3034ca090769612db3beeb2
 
 project (acme|bolt|cedar|delta|corp)-[a-z0-9-]+
+# Acme's delegation infrastructure projects: `d`, the example code `a1b2`, the name
+project da1b2-[a-z0-9-]+
 project my-project
 project my-prj
 project p-one

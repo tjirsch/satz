@@ -519,6 +519,7 @@ fn resolve_requests(declared: &[(String, satz::RequestDecl)], env: &Env, locals_
             patterns: r.patterns.clone(),
             defaults,
             field_defaults,
+            generated: r.generated.clone(),
             description: r.description.clone(),
             entries: entries.clone(),
             file: file.clone(),
@@ -548,6 +549,12 @@ pub fn check_request_entries(r: &satz::RequestDecl, entries: &[serde_yaml::Value
         };
         if let Some(f) = fields.keys().filter_map(|k| k.as_str()).find(|k| !r.fields.iter().any(|f| f == k)) {
             return Err(format!("entries {}: entry `{}` has `{}`, which is no field of this list — its fields: {}", r.param, key, f, r.fields.join(", ")));
+        }
+        if let Some((f, template)) = r.generated.iter().find(|(f, _)| !fields.contains_key(f.as_str())) {
+            return Err(format!(
+                "entries {}: entry `{}` has no `{}` — `satz add-entry` generates it as \"{}\"; an entry written by hand states it, and an entry whose resources exist states the value they were created with",
+                r.param, key, f, template
+            ));
         }
         for (f, pattern) in &r.patterns {
             let text = match fields.get(f.as_str()) {
@@ -670,6 +677,7 @@ pub fn check_new_entries(point: &ResolvedRequest, mut entries: Vec<serde_yaml::V
         fields: point.fields.clone(),
         patterns: point.patterns.clone(),
         defaults: Vec::new(),
+        generated: point.generated.clone(),
         description: None,
         line: point.line,
     };
@@ -1237,6 +1245,8 @@ pub struct ResolvedRequest {
     /// per field, the field of the same entry whose value an entry without it takes
     /// (`display_name = each.name`)
     pub field_defaults: Vec<(String, String)>,
+    /// per field, the template the entry writer fills it from (`satz::RequestDecl::generated`)
+    pub generated: Vec<(String, String)>,
     pub description: Option<String>,
     /// the entries the list holds now, contributions included, defaults filled in
     pub entries: Vec<serde_yaml::Value>,

@@ -495,7 +495,7 @@ grep -q 'nothing to copy' tmp/ci-none.txt || fail "the refusal does not say ther
 
 step "delegation and delegated folders: one account per delegation, granted on the folders the pack creates for it and on nothing above them (ADR 0086, ADR 0093)"
 # two delegations, three folders: one delegation with two folders that share no root
-fw_lists='  delegations = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }, { name = "rag" estate_account_user_group = "gcp-rag-admins@example.com" apis = ["iam.googleapis.com", "billingbudgets.googleapis.com"] billing_roles = ["roles/billing.user", "roles/billing.costsManager"] }]\
+fw_lists='  delegations = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }, { name = "rag" infrastructure_project_id = "da1b2-rag" estate_account_user_group = "gcp-rag-admins@example.com" apis = ["iam.googleapis.com", "billingbudgets.googleapis.com"] billing_roles = ["roles/billing.user", "roles/billing.costsManager"] }]\
   delegated_folders = [{ name = "shop" delegation = "shop" display_name = "Shop" }, { name = "shop-data" delegation = "shop" parent = "folders/222222222222" }, { name = "rag-acme" delegation = "rag" }]'
 sed -e '/^  delegations  *= /d' -e '/^  delegated_folders  *= /d' -e "s|^  use_delegation  *= true|&\\
 $fw_lists|" "$ex/satz/C0example.satz" > tmp/fw-org.satz
@@ -513,8 +513,8 @@ grep -A3 '^resource "google_folder" "shop"' "$fwm" | grep -q 'display_name *= "S
 grep -A3 '^resource "google_folder" "rag_acme"' "$fwm" | grep -q 'display_name *= "rag-acme"' || fail "a folder entry without display_name is not shown under its name"
 [ "$(grep -c '^resource "google_folder_iam_member"' "$fwm")" = 18 ] || fail "a folder grant stands on something other than the three delegated folders:\n$(grep -A4 '^resource "google_folder_iam_member"' "$fwm" | grep 'folder *=' | sort | uniq -c)"
 grep -B2 -A4 'google_service_account.deploy_' "$fwm" | grep -q 'folderAdmin\|folderIamAdmin\|orgpolicy\|tagAdmin\|roles/owner' && fail "a delegation's account holds a role that sets folder IAM, policies or tags"
-grep -A3 'google_billing_account_iam_member' "$fwm" | grep -B1 'svc-deploy-rag@' | grep -q 'roles/billing.costsManager' || fail "a delegation's own billing_roles did not reach the billing account"
-grep -A3 'google_billing_account_iam_member' "$fwm" | grep -B1 'svc-deploy-shop@' | grep -q 'roles/billing.costsManager' && fail "one delegation's billing role reached another"
+grep -A3 'google_billing_account_iam_member' "$fwm" | grep -B1 'svc-estate@da1b2-rag\.' | grep -q 'roles/billing.costsManager' || fail "a delegation's own billing_roles did not reach the billing account"
+grep -A3 'google_billing_account_iam_member' "$fwm" | grep -B1 'svc-estate@da1b2-shop\.' | grep -q 'roles/billing.costsManager' && fail "one delegation's billing role reached another"
 # each delegation creates its estate account user group, empty, and the group's grants wait for it
 for d in shop:gcp-shop-admins rag:gcp-rag-admins; do
   grep -A4 "^resource \"google_cloud_identity_group\" \"deploy_${d%%:*}_users\"" "$fwm" | grep -q "id = \"${d#*:}@example.com\"" || fail "the delegation ${d%%:*} does not create its estate account user group ${d#*:}@example.com"
@@ -534,7 +534,7 @@ if command -v tofu >/dev/null 2>&1; then
   (cd tmp/fw/hcl && tofu init -backend=false -input=false -no-color >/dev/null && tofu validate -no-color >/dev/null) || fail "the delegated-folders estate does not validate"
 fi
 # an entry with `create_group = false` leaves its group to the directory: no group, the grants by address, none waits for a group
-sed 's|{ name = "rag" estate_account_user_group = "gcp-rag-admins@example.com" |&create_group = false |' tmp/fw-org.satz > tmp/fw-dirgroup.satz
+sed 's|{ name = "rag" infrastructure_project_id = "da1b2-rag" estate_account_user_group = "gcp-rag-admins@example.com" |&create_group = false |' tmp/fw-org.satz > tmp/fw-dirgroup.satz
 grep -q 'create_group = false' tmp/fw-dirgroup.satz || fail "the estate with a group the directory owns was not written"
 mkdir -p tmp/fw-dirgroup
 "$satz" --config "$ex" transpile "$PWD/tmp/fw-dirgroup.satz" --output "$PWD/tmp/fw-dirgroup/hcl" > tmp/fw-dirgroup.txt 2>&1 || fail "the estate with a group the directory owns does not transpile:\n$(cat tmp/fw-dirgroup.txt)"
@@ -562,7 +562,7 @@ fw_run tmp/fw-noworkload.satz > tmp/fw-old.txt 2>&1 && fail "an empty workload_f
 grep -q '`workload_folder_name` is required' tmp/fw-old.txt || fail "the refusal of an empty workload_folder_name does not name the question:\n$(cat tmp/fw-old.txt)"
 grep -q 'infrastructure_project_id' "$fwi/delegation-shop/delegation-shop/satz/interface.satz" && grep -q 'estate_account_user_group' "$fwi/delegation-shop/delegation-shop/satz/interface.satz" || fail "the delegation's interface does not publish the new names:\n$(cat "$fwi/delegation-shop/delegation-shop/satz/interface.satz")"
 grep -A6 '^resource "google_project" "deploy_rag"' "$fwm" | grep -q 'folder_id *= google_folder.infra_folder.name' || fail "a delegation's infrastructure project is not in the infrastructure folder:\n$(grep -A6 '^resource "google_project" "deploy_rag"' "$fwm")"
-printf 'pack pay_request version "1.0"\n\nparams {\n  contributes_folder_workloads = [\n    { name = "pay" estate_account_user_group = "gcp-pay@example.com" },\n  ]\n}\n' > tmp/fw-request.satz
+printf 'pack pay_request version "1.0"\n\nparams {\n  contributes_folder_workloads = [\n    { name = "pay" infrastructure_project_id = "da1b2-pay" estate_account_user_group = "gcp-pay@example.com" },\n  ]\n}\n' > tmp/fw-request.satz
 "$satz" --config "$ex" check-request "$PWD/tmp/fw-request.satz" "$PWD/tmp/fw-org.satz" > tmp/fw-request.txt 2>&1 && fail "a request for the old list was accepted"
 grep -q 'delegations' tmp/fw-request.txt || fail "the request's refusal does not name the lists that take requests:\n$(cat tmp/fw-request.txt)"
 # the example organization's own interfaces are what the steps after this one read
@@ -572,9 +572,9 @@ step "delegated projects: a project per entry, worked by its delegation's accoun
 python3 - "$ex/satz/C0example.satz" tmp/pw-org.satz <<'PY2'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-old = '  delegations               = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]\n'
+old = '  delegations               = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }]\n'
 assert s.count(old) == 1
-s = s.replace(old, '  delegations = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }, { name = "payments" estate_account_user_group = "payments-owners@example.com" }]\n  use_delegated_projects = true\n  delegated_projects_folder = "google_folder.workload_folder.name"\n  delegated_projects = [{ name = "payments" delegation = "payments" }, { name = "shop-backend" delegation = "shop" }, { name = "shop-frontend" delegation = "shop" apis = ["run.googleapis.com", "serviceusage.googleapis.com"] }]\n')
+s = s.replace(old, '  delegations = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }, { name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" }]\n  use_delegated_projects = true\n  delegated_projects_folder = "google_folder.workload_folder.name"\n  delegated_projects = [{ name = "payments" delegation = "payments" }, { name = "shop-backend" delegation = "shop" }, { name = "shop-frontend" delegation = "shop" apis = ["run.googleapis.com", "serviceusage.googleapis.com"] }]\n')
 old = 'use "presets/delegated-folders.satz" when use_delegated_folders\n'
 assert s.count(old) == 1
 s = s.replace(old, old + 'use "presets/delegated-projects.satz" when use_delegated_projects\n')
@@ -634,9 +634,9 @@ cat > tmp/pw/estate/satz/backend.satz <<'SATZ'
 estate shop_backend
 
 params {
-  infra_project_name = "acme-deploy-shop"
-  svc_iac_account    = "svc-deploy-shop"
-  infra_bucket_name  = "acme-deploy-shop-state"
+  infra_project_name = "da1b2-shop"
+  svc_iac_account    = "svc-estate"
+  infra_bucket_name  = "da1b2-shop-state"
   deployment_mode    = "cloud"
 }
 
@@ -692,7 +692,7 @@ step "add-entry: one entry added to a list a pack declares, checked against the 
 cp tmp/pw-org.satz tmp/ae-org.satz
 ae() { "$satz" --config "$ex" add-entry "$PWD/tmp/ae-org.satz" "$@"; }
 ae delegations name=billing estate_account_user_group=billing-team@example.com > tmp/ae.txt 2>&1 || fail "add-entry could not add a delegation:\n$(cat tmp/ae.txt)"
-grep -q 'added `billing` to `delegations`' tmp/ae.txt && grep -q '{ name = "billing" estate_account_user_group = "billing-team@example.com" }' tmp/ae-org.satz || fail "the delegation is not in the estate as an entry:\n$(cat tmp/ae.txt)\n$(grep -n delegations tmp/ae-org.satz)"
+grep -q 'added `billing` to `delegations`' tmp/ae.txt && grep -Eq '\{ name = "billing" infrastructure_project_id = "d[a-z0-9]{4}-billing" estate_account_user_group = "billing-team@example.com" \}' tmp/ae-org.satz || fail "the delegation is not in the estate as an entry:\n$(cat tmp/ae.txt)\n$(grep -n delegations tmp/ae-org.satz)"
 # fields in any order, a yes or no and a list as the declaration types them, written in its order
 ae delegated_projects budgets=false apis=run.googleapis.com,iam.googleapis.com delegation=billing name=billing-reports > tmp/ae.txt 2>&1 || fail "add-entry could not add a project:\n$(cat tmp/ae.txt)"
 grep -q '{ name = "billing-reports" delegation = "billing" apis = \["run.googleapis.com", "iam.googleapis.com"\] budgets = false }' tmp/ae-org.satz || fail "the project's entry is not written in the declaration's order with its kinds:\n$(grep -n delegated_projects tmp/ae-org.satz)"
@@ -708,6 +708,10 @@ row = [x for x in p["rows"] if x["name"] == "billing-reports"][0]
 assert row["delegation"] == "billing" and row["budgets"] is False and row["apis"] == ["run.googleapis.com", "iam.googleapis.com"], row
 assert p["defaults"]["budgets"] is False and "iam.googleapis.com" in p["defaults"]["apis"], p["defaults"]
 assert [x["name"] for x in q["delegations"]["rows"]] == ["shop", "payments", "billing"], q["delegations"]["rows"]
+d = q["delegations"]
+assert d["generated"] == {"infrastructure_project_id": "d{random4}-{each.name}"}, d
+billing = [x for x in d["rows"] if x["name"] == "billing"][0]
+assert billing["estate_account_id"] == "svc-estate" and billing["infrastructure_project_id"].endswith("-billing"), billing
 PY2
 # what it refuses, each with the file as it was
 cp tmp/ae-org.satz tmp/ae-before.satz
@@ -721,6 +725,8 @@ refused 'is no list a pack of this estate declares' no_such_list name=x
 refused '`labels` is no field of an entry of `delegations`' delegations name=x estate_account_user_group=x@example.com labels=y
 refused 'holds an entry `billing` already' delegations name=billing estate_account_user_group=other@example.com
 refused 'estate_account_user_group' delegations name=lake estate_account_user_group=not-an-address
+refused 'infrastructure_project_id' delegations name=lake infrastructure_project_id=Not_An_Id estate_account_user_group=lake@example.com
+refused 'name' delegations name=a-name-of-twenty-five-chr estate_account_user_group=lake@example.com
 refused 'is named by its `name`' delegated_projects delegation=billing
 refused 'google_service_account.deploy_ghost' delegated_projects name=orphan delegation=ghost
 
@@ -757,12 +763,12 @@ step "delegated budgets: the role on the project that asked, the budget pack in 
 python3 - "$ex/satz/C0example.satz" tmp/bud-org.satz <<'PY2'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-old = '  delegations               = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]\n'
+old = '  delegations               = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }]\n'
 assert s.count(old) == 1
 # the team's calls are billed to its delegation's infrastructure project: the two APIs a
 # budget with a notification channel calls are asked for there
 apis = '["cloudbilling.googleapis.com", "cloudresourcemanager.googleapis.com", "iam.googleapis.com", "iamcredentials.googleapis.com", "serviceusage.googleapis.com", "storage.googleapis.com", "billingbudgets.googleapis.com", "monitoring.googleapis.com"]'
-s = s.replace(old, '  delegations = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }, { name = "payments" estate_account_user_group = "payments-owners@example.com" apis = ' + apis + ' }, { name = "plain" estate_account_user_group = "plain-owners@example.com" apis = ' + apis + ' }]\n  use_delegated_projects = true\n  use_delegated_budgets = true\n  delegated_projects_folder = "google_folder.workload_folder.name"\n  delegated_projects = [{ name = "payments" delegation = "payments" budgets = true }, { name = "plain" delegation = "plain" }]\n')
+s = s.replace(old, '  delegations = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }, { name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" apis = ' + apis + ' }, { name = "plain" infrastructure_project_id = "da1b2-plain" estate_account_user_group = "plain-owners@example.com" apis = ' + apis + ' }]\n  use_delegated_projects = true\n  use_delegated_budgets = true\n  delegated_projects_folder = "google_folder.workload_folder.name"\n  delegated_projects = [{ name = "payments" delegation = "payments" budgets = true }, { name = "plain" delegation = "plain" }]\n')
 old = 'use "presets/delegated-folders.satz" when use_delegated_folders\n'
 assert s.count(old) == 1
 s = s.replace(old, old + 'use "presets/delegated-projects.satz" when use_delegated_projects\nuse "presets/delegated-budget-role.satz" when use_delegated_budgets\n')
@@ -795,9 +801,9 @@ bud_estate() { # <dir> <name of the delegation and of its project>
 estate team
 
 params {
-  infra_project_name = "acme-deploy-$2"
-  infra_bucket_name  = "acme-deploy-$2-state"
-  svc_iac_account    = "svc-deploy-$2"
+  infra_project_name = "da1b2-$2"
+  infra_bucket_name  = "da1b2-$2-state"
+  svc_iac_account    = "svc-estate"
   deployment_engine  = "tofu"
   deployment_mode    = "cloud"
   budget_amount      = "300"
@@ -863,7 +869,7 @@ import json, sys
 by = {d["interface"]: d for d in json.load(open(sys.argv[1]))["delegated_by"]}
 base, folder = by["delegation-shop"], by["shop"]
 assert base["estate"] == "c0example" and base["organizations"] == ["organizations/123456789012"], base
-assert base["estate_account"] == "svc-deploy-shop@acme-deploy-shop.iam.gserviceaccount.com" and base["infrastructure_project"] == "acme-deploy-shop", base
+assert base["estate_account"] == "svc-estate@da1b2-shop.iam.gserviceaccount.com" and base["infrastructure_project"] == "da1b2-shop", base
 assert base["estate_account_user_group"] == "gcp-shop-admins@example.com" and base["customer_shortname"] == "acme" and "estate_account" in base["exports"], base
 assert "delegated_folder" in folder["exports"] and "estate_account" not in folder, folder
 PY2
@@ -1100,13 +1106,13 @@ grep -q "^a workload estate: its account's roles are the organization's to grant
 # nothing written, and the report lists both for the organization's team
 { cat "$pt/satz/simple-project.satz"; printf '\ngoogle_billing_budget {\n  shop_budget {\n    billing_account = billing_account\n    display_name    = "shop"\n    amount {\n      specified_amount { units = "100" currency_code = "EUR" }\n    }\n  }\n}\n'; } > "$pt/satz/tmp-workload-budget.satz"
 "$satz" --config "$pt" transpile tmp-workload-budget.satz --output "$PWD/tmp/wl-hcl" > tmp/wl.txt 2>&1 || { rm -f "$pt/satz/tmp-workload-budget.satz"; fail "a workload estate with a budget does not transpile:\n$(cat tmp/wl.txt)"; }
-grep -q 'prerequisites\|roles/\|on acme-deploy-shop' tmp/wl.txt && { rm -f "$pt/satz/tmp-workload-budget.satz"; fail "a workload estate is checked for its roles or for the APIs of the delegation's infrastructure project:\n$(cat tmp/wl.txt)"; }
+grep -q 'prerequisites\|roles/\|on da1b2-shop' tmp/wl.txt && { rm -f "$pt/satz/tmp-workload-budget.satz"; fail "a workload estate is checked for its roles or for the APIs of the delegation's infrastructure project:\n$(cat tmp/wl.txt)"; }
 cp "$pt/satz/tmp-workload-budget.satz" tmp/wl-before.satz
 "$satz" --config "$pt" update-prerequisites tmp-workload-budget.satz > tmp/wl-write.txt 2>&1 || { rm -f "$pt/satz/tmp-workload-budget.satz"; fail "update-prerequisites refused a workload estate:\n$(cat tmp/wl-write.txt)"; }
 cmp -s "$pt/satz/tmp-workload-budget.satz" tmp/wl-before.satz || { rm -f "$pt/satz/tmp-workload-budget.satz"; fail "update-prerequisites wrote into a workload estate:\n$(diff tmp/wl-before.satz "$pt/satz/tmp-workload-budget.satz")"; }
 rm -f "$pt/satz/tmp-workload-budget.satz"
 grep -q '^  roles/billing.admin or roles/billing.costsManager on the billing account — for google_billing_budget' tmp/wl-write.txt \
-  && grep -q "^needed APIs on acme-deploy-shop, for the organization's team" tmp/wl-write.txt && grep -q '^  billingbudgets.googleapis.com — for google_billing_budget' tmp/wl-write.txt \
+  && grep -q "^needed APIs on da1b2-shop, for the organization's team" tmp/wl-write.txt && grep -q '^  billingbudgets.googleapis.com — for google_billing_budget' tmp/wl-write.txt \
   && ! grep -q '^wrote \|gcloud services enable' tmp/wl-write.txt \
   || fail "the report does not list the billing role and the API as information, or offers to write them:\n$(cat tmp/wl-write.txt)"
 
@@ -1127,7 +1133,7 @@ step "delegation: an entry of each list, their interfaces out, and a workload es
 python3 - yaml/showcase.satz tmp/with-project.satz <<'PY2'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-s = s.replace("params {\n", 'params {\n  delegations = [{ name = "payments" estate_account_user_group = "payments-owners@example.com" }]\n  delegated_projects = [{ name = "payments" delegation = "payments" }]\n', 1)
+s = s.replace("params {\n", 'params {\n  delegations = [{ name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" }]\n  delegated_projects = [{ name = "payments" delegation = "payments" }]\n', 1)
 s += '\nuse "presets/delegation.satz"\nuse "presets/delegated-projects.satz"\n\n// the estate adds to the interface the pack writes\ninterface "payments" {\n  use interface "audit"\n}\n'
 open(sys.argv[2], "w", encoding="utf-8").write(s)
 PY2
@@ -1143,7 +1149,7 @@ assert names[(None, "folders")]["how"] == "map"
 assert {i["name"] for i in r["interfaces"]} >= {"audit", "archive", "payments", "delegation-payments"}, r["interfaces"]
 assert [i for i in r["interfaces"] if i["name"] == "audit"][0]["common"]
 q = [x for x in r["list_params"] if x["param"] == "event_topics"]
-assert q and q[0]["key"] == "name" and q[0]["fields"] == ["name", "retention", "subscription", "dead_letter"] and q[0]["field_defaults"] == {"dead_letter": "name"} and q[0]["entries"] == 2, r["list_params"]
+assert q and q[0]["key"] == "name" and q[0]["fields"] == ["name", "code", "retention", "subscription", "dead_letter"] and q[0]["field_defaults"] == {"dead_letter": "name"} and q[0]["generated"] == {"code": "t{random4}"} and q[0]["entries"] == 2, r["list_params"]
 PY
 # a project's request file, checked offline against the estate's lists
 "$satz" --config . check-request "$root/tests/smoke/requests/ok.satz" "$PWD/tmp/with-project.satz" > tmp/check-request.txt 2>&1 || fail "a fitting request file was refused:\n$(cat tmp/check-request.txt)"
@@ -1185,7 +1191,7 @@ grep -q 'exists — `--force` rewrites it' tmp/init-again.txt && ! grep -q '^Too
 "$satz" fmt --check tmp/payments/satz/payments.satz || fail "the estate init wrote is not in the canonical layout"
 grep -q 'deployment_mode    = "cloud"' tmp/payments/satz/payments.satz || fail "the workload estate does not run in cloud mode:\n$(cat tmp/payments/satz/payments.satz)"
 "$satz" --config tmp/payments/config.toml transpile payments.satz > tmp/project-transpile.txt 2>&1 || fail "the workload estate does not transpile:\n$(cat tmp/project-transpile.txt)"
-grep -q 'impersonate_service_account = "svc-deploy-payments@corp-deploy-payments.iam.gserviceaccount.com"' tmp/payments/hcl/providers.tf || fail "the workload estate does not run as its delegation's account:\n$(cat tmp/payments/hcl/providers.tf)"
+grep -q 'impersonate_service_account = "svc-estate@da1b2-payments.iam.gserviceaccount.com"' tmp/payments/hcl/providers.tf || fail "the workload estate does not run as its delegation's account:\n$(cat tmp/payments/hcl/providers.tf)"
 if command -v tofu >/dev/null 2>&1; then
   (cd tmp/payments/hcl && tofu init -backend=false -input=false -no-color >/dev/null && tofu validate -no-color >/dev/null) || fail "the workload estate's HCL code does not validate"
 fi
@@ -1230,7 +1236,7 @@ PY
 grep -q 'local.interface.payments__project_id' tmp/two/hcl/main.tf && grep -q 'local.interface.ledger__project_id' tmp/two/hcl/main.tf || fail "the two projects are not read by their folder's name:\n$(cat tmp/two/hcl/main.tf)"
 grep -q 'ledger__project_id *= *"corp-ledger-001"' tmp/two/hcl/interface.tf || fail "interface.tf does not hold the ledger's project:\n$(cat tmp/two/hcl/interface.tf)"
 grep -q '"corp-ledger-001"' tmp/two/interfaces/outgoing/common/core/satz/interface.satz || fail "the value read was not passed on:\n$(find tmp/two/interfaces/outgoing -name interface.satz | head)"
-grep -q '^infra-project-name = "corp-deploy-payments"$' tmp/two/hcl/terraform.tfvars || fail "terraform.tfvars does not bind the read param to the export's value:\n$(cat tmp/two/hcl/terraform.tfvars)"
+grep -q '^infra-project-name = "da1b2-payments"$' tmp/two/hcl/terraform.tfvars || fail "terraform.tfvars does not bind the read param to the export's value:\n$(cat tmp/two/hcl/terraform.tfvars)"
 grep -q 'interface\.' tmp/two/hcl/terraform.tfvars && fail "terraform.tfvars holds a read as text:\n$(cat tmp/two/hcl/terraform.tfvars)"
 grep -q 'ledger-project-number' tmp/two/hcl/terraform.tfvars tmp/two/hcl/variables.tf && fail "a param that reads a looked-up value is written:\n$(cat tmp/two/hcl/terraform.tfvars)"
 if command -v tofu >/dev/null 2>&1; then

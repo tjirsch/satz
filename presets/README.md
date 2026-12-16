@@ -1315,7 +1315,7 @@ level:
 params {
   use_delegation = true
   delegations = [
-    { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" },
+    { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" },
   ]
 }
 
@@ -1329,8 +1329,10 @@ the team:
 satz add-entry C0example.satz delegations name=shop estate_account_user_group=gcp-shop-admins@example.com
 ```
 
-`add-entry` checks the entry against the list below — every field declared, each
-pattern matched, the key not yet in the list — and keeps it only when the estate transpiles.
+`add-entry` draws the entry's `infrastructure_project_id`, `d`, four random letters and
+digits, `-` and the name, and writes it into the entry; it checks the entry against the list
+below — every field declared, each pattern matched, the key not yet in the list — and keeps it
+only when the estate transpiles. An entry written by hand or requested states the id itself.
 A list's values are comma-separated: `apis=iam.googleapis.com,storage.googleapis.com`.
 
 **Requests.** A team asks for its identity with a small pack of its own, checked with
@@ -1341,16 +1343,17 @@ pack requests_shop version "1.0"
 
 params {
   contributes_delegations = [
-    { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" },
+    { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" },
   ]
 }
 ```
 
 | list | key | fields |
 |---|---|---|
-| `delegations` | `name` | `name` (the delegation's name — lowercase letters, digits and `-`, starting with a letter), `estate_account_user_group` (the address of the estate account user group, `<name>@<domain>`), `group_display_name` (the group's display name; the address when left out — stated, not derived, because a directory's naming rule is the customer's: `gcp-shop-admins` for the short form), `apis` (the APIs of its infrastructure project; the six below when left out), `billing_roles` (its roles on the billing account; `["roles/billing.user"]` when left out), `create_group` (whether the pack creates the group; `true` when left out, `false` for a group the directory provides) |
+| `delegations` | `name` | `name` (the delegation's name — at most 24 lowercase letters, digits and `-`, starting with a letter and ending with a letter or a digit), `infrastructure_project_id` (its infrastructure project's id, which every entry states; `satz add-entry` draws `d<code>-<name>`), `estate_account_id` (its estate account's id; `svc-estate` when left out), `estate_account_user_group` (the address of the estate account user group, `<name>@<domain>`), `group_display_name` (the group's display name; the address when left out — stated, not derived, because a directory's naming rule is the customer's: `gcp-shop-admins` for the short form), `apis` (the APIs of its infrastructure project; the six below when left out), `billing_roles` (its roles on the billing account; `["roles/billing.user"]` when left out), `create_group` (whether the pack creates the group; `true` when left out, `false` for a group the directory provides) |
 
-The list's patterns hold the fields: a `name` outside `[a-z][a-z0-9-]*` and an
+The list's patterns hold the fields: a `name` outside `[a-z]([a-z0-9-]{0,22}[a-z0-9])?`, a
+project or account id that is no Google id of 6 to 30 characters, and an
 `estate_account_user_group` that is not `<name>@<domain>` — `gcp-shop-admins`, or
 `group:gcp-shop-admins@example.com` — are refused at transpile, by `satz add-entry` and by
 `satz check-request`, naming the entry and the value. `apis` and `billing_roles` are lists,
@@ -1362,9 +1365,9 @@ billing account repeats the six APIs and adds `billingbudgets.googleapis.com`, a
 
 | resource | what |
 |---|---|
-| `google_project.deploy_shop` | `{customer_shortname}-deploy-shop` in the infrastructure folder, billed to `billing_account_infra`, with the entry's `apis` — the Cloud Billing, Cloud Resource Manager, IAM, IAM Credentials, Service Usage and Cloud Storage APIs unless it says more |
-| `google_service_account.deploy_shop` | `svc-deploy-shop`, the account the workload's pipelines impersonate |
-| `google_storage_bucket.deploy_shop_state` | `{customer_shortname}-deploy-shop-state` in `default_region`, versioned, public access prevented; the account holds `roles/storage.objectAdmin` on it |
+| `google_project.deploy_shop` | the entry's `infrastructure_project_id` — `d<code>-shop`, drawn by `satz add-entry` — in the infrastructure folder, billed to `billing_account_infra`, with the entry's `apis` — the Cloud Billing, Cloud Resource Manager, IAM, IAM Credentials, Service Usage and Cloud Storage APIs unless it says more |
+| `google_service_account.deploy_shop` | the entry's `estate_account_id`, `svc-estate` unless it says otherwise, the account the workload's pipelines impersonate |
+| `google_storage_bucket.deploy_shop_state` | `<infrastructure_project_id>-state` in `default_region`, versioned, public access prevented; the account holds `roles/storage.objectAdmin` on it |
 | the account's grants | the entry's `billing_roles` on the billing account, `delegation_organization_roles` on the organization |
 | `google_cloud_identity_group.deploy_shop_users` | the estate account user group at the entry's `estate_account_user_group` address, in the customer's directory, created empty; not written when the entry says `create_group = false` |
 | the group's grants | `roles/viewer` on the project; `delegation_group_roles` on the account alone; each waits for the group the pack creates |
@@ -1395,7 +1398,7 @@ count it, and `satz update-prerequisites` asks for Groups Admin only when some o
 resource of the estate is a group:
 
 ```
-{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" create_group = false }
+{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" create_group = false }
 ```
 
 **The account's calls are billed to this project.** An API a call of the workload estate needs
@@ -1464,7 +1467,7 @@ params {
   use_delegation        = true
   use_delegated_folders = true
   delegations = [
-    { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" },
+    { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" },
   ]
   delegated_folders = [
     { name = "shop-frontend" delegation = "shop" },
@@ -1551,8 +1554,8 @@ params {
   use_delegation         = true
   use_delegated_projects = true
   delegations = [
-    { name = "payments" estate_account_user_group = "payments-owners@example.com" },
-    { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" },
+    { name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" },
+    { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" },
   ]
   delegated_projects = [
     { name = "payments" delegation = "payments" },

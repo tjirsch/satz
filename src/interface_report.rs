@@ -47,6 +47,9 @@ pub(crate) struct RequestRow {
     /// per field, the field of the same entry whose value an entry without it takes
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub field_defaults: std::collections::BTreeMap<String, String>,
+    /// per field, the template `satz add-entry` fills it from when it is not given
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub generated: std::collections::BTreeMap<String, String>,
     pub file: String,
     pub line: usize,
 }
@@ -148,6 +151,7 @@ pub(crate) fn report(estate: &str, interface: Option<&Interface>, declared: &[Re
             rows: r.entries.iter().filter_map(|e| serde_json::to_value(e).ok()).collect(),
             defaults: r.defaults.iter().filter_map(|(f, v)| serde_json::to_value(v).ok().map(|v| (f.clone(), v))).collect(),
             field_defaults: r.field_defaults.iter().cloned().collect(),
+            generated: r.generated.iter().cloned().collect(),
             file: r.file.clone(),
             line: r.line,
         })
@@ -260,6 +264,7 @@ mod tests {
             patterns: Vec::new(),
             defaults: Vec::new(),
             field_defaults: Vec::new(),
+            generated: Vec::new(),
             description: Some("An archive bucket".into()),
             entries: vec![serde_yaml::Value::Mapping([("name".into(), "old".into())].into_iter().collect())],
             file: "showcase-bucket.satz".into(),

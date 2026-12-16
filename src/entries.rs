@@ -82,6 +82,39 @@ fn typed(request: &ResolvedRequest, field: &str, text: &str, now: Option<&serde_
     }
 }
 
+/// A generated field's value: the template with each `{each.<field>}` replaced by the entry's
+/// value and each `{random<N>}` by N characters of `a`–`z` and `0`–`9` from the operating
+/// system's random source.
+fn generate(template: &str, fields: &[(String, serde_yaml::Value)]) -> Result<String, String> {
+    use satz_core::satz::GeneratedPart;
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut out = String::new();
+    for part in satz_core::satz::generated_parts(template)? {
+        match part {
+            GeneratedPart::Lit(l) => out.push_str(&l),
+            GeneratedPart::Field(f) => match fields.iter().find(|(g, _)| *g == f).map(|(_, v)| v) {
+                Some(serde_yaml::Value::String(s)) => out.push_str(s),
+                Some(serde_yaml::Value::Number(n)) => out.push_str(&n.to_string()),
+                Some(_) => return Err(format!("it reads `{}`, which holds no text", f)),
+                None => return Err(format!("it reads `{}` — give `{}=<value>`", f, f)),
+            },
+            GeneratedPart::Random(n) => {
+                // a byte below 252 maps evenly onto the 36 characters; the rest are drawn again
+                let mut drawn = 0;
+                while drawn < n {
+                    let mut byte = [0u8; 1];
+                    getrandom::fill(&mut byte).map_err(|e| format!("the operating system's random source: {}", e))?;
+                    if byte[0] < 252 {
+                        out.push(ALPHABET[usize::from(byte[0]) % ALPHABET.len()] as char);
+                        drawn += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// An entry as Satz writes one: `{ name = "payments" delegation = "payments" budgets = true }`, the
 /// fields in the order the declaration lists them.
 pub(crate) fn render(request: &ResolvedRequest, fields: &[(String, serde_yaml::Value)]) -> String {
@@ -125,13 +158,19 @@ pub(crate) fn appended(list: &str, entry: &str) -> Result<String, String> {
 pub(crate) fn add(estate: &Path, tool: &ToolConfig, runtime: &ToolConfig, list: &str, pairs: &[(String, String)]) -> Result<EntryAdded, String> {
     let compiled = compile(estate, tool, runtime)?;
     let request = request_of(&compiled.requests, list)?;
-    let fields = fields_of(request, list, pairs, |_| None)?;
+    let mut fields = fields_of(request, list, pairs, |_| None)?;
     let key = match fields.iter().find(|(f, _)| *f == request.key) {
         Some((_, serde_yaml::Value::String(k))) if !k.is_empty() => k.clone(),
         _ => return Err(format!("an entry of `{}` is named by its `{}` — give `{}=<value>`", list, request.key, request.key)),
     };
     if request.entries.iter().any(|e| key_of(e, &request.key).as_deref() == Some(key.as_str())) {
         return Err(format!("`{}` holds an entry `{}` already — `satz set-entry` changes it", list, key));
+    }
+    for (field, template) in &request.generated {
+        if !fields.iter().any(|(f, _)| f == field) {
+            let value = generate(template, &fields).map_err(|e| format!("`{}` of `{}`: {}", field, list, e))?;
+            fields.push((field.clone(), serde_yaml::Value::String(value)));
+        }
     }
     let entry = render(request, &fields);
     // the declaration's own check: the patterns, as a request file's entries are judged
@@ -532,12 +571,45 @@ mod tests {
                 ("budgets".into(), serde_yaml::Value::Bool(false)),
             ],
             field_defaults: Vec::new(),
+            generated: Vec::new(),
             description: None,
             entries: Vec::new(),
             file: "p.satz".into(),
             line: 1,
             named: None,
         }
+    }
+
+    /// A generated field reads the entry's fields and draws its random characters anew each time.
+    #[test]
+    fn a_generated_field_reads_the_entry_and_draws_random_characters() {
+        let fields = vec![("name".to_string(), serde_yaml::Value::String("shop".into()))];
+        let a = generate("d{random4}-{each.name}", &fields).unwrap();
+        let re = regex::Regex::new("^d[a-z0-9]{4}-shop$").unwrap();
+        assert!(re.is_match(&a), "{}", a);
+        let draws: std::collections::BTreeSet<String> = (0..20).map(|_| generate("{random8}", &fields).unwrap()).collect();
+        assert_eq!(draws.len(), 20, "{:?}", draws);
+        assert!(generate("d{random4}-{each.size}", &fields).unwrap_err().contains("give `size=<value>`"));
+    }
+
+    /// An entry without a generated field is refused at every check, never filled in.
+    #[test]
+    fn an_entry_without_its_generated_field_is_refused() {
+        let mut r = request();
+        r.fields.push("id".into());
+        r.generated = vec![("id".into(), "d{random4}-{each.name}".into())];
+        let entry = |id: Option<&str>| {
+            let mut m = serde_yaml::Mapping::new();
+            m.insert("name".into(), "shop".into());
+            m.insert("delegation".into(), "shop".into());
+            if let Some(id) = id {
+                m.insert("id".into(), id.into());
+            }
+            serde_yaml::Value::Mapping(m)
+        };
+        let e = satz_core::pipeline::check_new_entries(&r, vec![entry(None)]).unwrap_err();
+        assert!(e.contains("entry `shop` has no `id`") && e.contains("d{random4}-{each.name}"), "{}", e);
+        satz_core::pipeline::check_new_entries(&r, vec![entry(Some("acme-deploy-shop"))]).unwrap();
     }
 
     /// A value is what the declaration's default says it is: a list, a yes or no, a text.
