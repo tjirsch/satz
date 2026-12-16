@@ -11,19 +11,28 @@
 //   use "presets/delegation.satz" when use_delegation
 //
 // ONE LIST. One entry of `delegations` is one identity:
-//   { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }
+//   { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }
 // bound in the estate, added with `satz add-entry`, or requested by the team as
 // `contributes_delegations` in a small pack of its own, checked with `satz check-request`
-// and vendored by pull request. A `name` is lowercase letters, digits and `-`, starting
-// with a letter.
+// and vendored by pull request. A `name` is at most 24 lowercase letters, digits and `-`,
+// starting with a letter and ending with a letter or a digit.
 //
-// PER DELEGATION. The infrastructure project `{customer_shortname}-deploy-<name>` in the
+// THE PROJECT ID. `infrastructure_project_id` is `d`, four random letters and digits, `-`
+// and the name: `satz add-entry` draws it when the entry is added and writes it into the
+// entry, so it stays the same on every transpile. A Google project id is unique across all
+// of Google Cloud and fixed once the project exists: the random part keeps it unique without
+// the customer's short name, which leaves the name 24 of the 30 characters. An entry written
+// by hand states the field; satz refuses an entry without it. When Google refuses the id as
+// taken, the entry is given another before the project exists.
+//
+// PER DELEGATION. The infrastructure project `infrastructure_project_id` in the
 // infrastructure folder, `google_folder.infra_folder`, beside the organization's own,
 // billed to the infrastructure billing account, with the APIs
 // of the entry's `apis`: the team's calls are billed to this project, so an API its
-// resources' calls need is asked for here. Inside it the account `svc-deploy-<name>` and
-// the state bucket `{customer_shortname}-deploy-<name>-state`, which the account may
-// write; the estate account user group reads the project and may act as the account —
+// resources' calls need is asked for here. Inside it the account `estate_account_id`
+// (`svc-estate` unless the entry says otherwise: an account id is unique within its
+// project, and each delegation has a project of its own) and the state bucket
+// `<infrastructure_project_id>-state`, which the account may write; the estate account user group reads the project and may act as the account —
 // that account only. On
 // the billing account the account holds the entry's `billing_roles` (`roles/billing.user`
 // unless the entry says more), on the organization `delegation_organization_roles` —
@@ -67,14 +76,15 @@
 //
 // NO CLAIM. A delegation is an identity, not a control: this pack witnesses nothing.
 
-pack delegation version "2.5"
+pack delegation version "3.0"
 
 params {
-  // One entry per delegation, `{ name estate_account_user_group group_display_name apis
-  // billing_roles create_group }`: the name, the group that may act as the account, that
-  // group's display name, the APIs of its infrastructure project, its roles on the billing
-  // account and whether the estate creates the group (the defaults of the `entries`
-  // statement below when left out).
+  // One entry per delegation, `{ name infrastructure_project_id estate_account_id
+  // estate_account_user_group group_display_name apis billing_roles create_group }`: the
+  // name, its infrastructure project's id, its estate account's id, the group that may act
+  // as the account, that group's display name, the APIs of its infrastructure project, its
+  // roles on the billing account and whether the estate creates the group (the defaults of
+  // the `entries` statement below when left out).
   delegations = []
   // What an account holds on the organization: the read a folder lookup needs.
   delegation_organization_roles = [
@@ -91,9 +101,15 @@ params {
 // ---- what a team may ask for ----------------------------------------------------------
 
 entries delegations {
-  key      = "name"
-  fields   = ["name", "estate_account_user_group", "group_display_name", "apis", "billing_roles", "create_group"]
-  patterns = { name = "[a-z][a-z0-9-]*" estate_account_user_group = "[^@: ]+@[^@: ]+" }
+  key    = "name"
+  fields = ["name", "infrastructure_project_id", "estate_account_id", "estate_account_user_group", "group_display_name", "apis", "billing_roles", "create_group"]
+  patterns = {
+    name                      = "[a-z]([a-z0-9-]{{0,22}}[a-z0-9])?"
+    infrastructure_project_id = "[a-z][a-z0-9-]{{4,28}}[a-z0-9]"
+    estate_account_id         = "[a-z][a-z0-9-]{{4,28}}[a-z0-9]"
+    estate_account_user_group = "[^@: ]+@[^@: ]+"
+  }
+  generated = { infrastructure_project_id = "d{random4}-{each.name}" }
   defaults = {
     apis = [
       "cloudbilling.googleapis.com",
@@ -105,9 +121,10 @@ entries delegations {
     ]
     billing_roles      = ["roles/billing.user"]
     create_group       = true
+    estate_account_id  = "svc-estate"
     group_display_name = each.estate_account_user_group
   }
-  description = "A delegation: its name, the address of the group that may act as its account, that group's display name, the APIs of its infrastructure project, its roles on the billing account, and whether the delegation creates the group or the directory provides it"
+  description = "A delegation: its name, its infrastructure project's id, its estate account's id, the address of the group that may act as its account, that group's display name, the APIs of its infrastructure project, its roles on the billing account, and whether the delegation creates the group or the directory provides it"
 }
 
 // ---- per delegation: its estate account user group ----------------------------------------
@@ -119,7 +136,7 @@ google_cloud_identity_group {
   each delegations by name as "deploy_{each.name}_users" when create_group {
     email        = each.estate_account_user_group
     display_name = each.group_display_name
-    description  = "Its members may act as svc-deploy-{each.name}, the estate account of the delegation {each.name}, and read its infrastructure project. Members are added in the directory."
+    description  = "Its members may act as {each.estate_account_id}, the estate account of the delegation {each.name}, and read its infrastructure project. Members are added in the directory."
   }
 }
 
@@ -130,19 +147,19 @@ google_cloud_identity_group {
 google_project {
   each delegations by name as "deploy_{each.name}" {
     name            = "deploy-{each.name}"
-    project_id      = "{customer_shortname}-deploy-{each.name}"
+    project_id      = each.infrastructure_project_id
     folder_id       = "google_folder.infra_folder.name"
     billing_account = billing_account_infra
     project_service = each.apis
     google_service_account {
       "deploy_{each.name}" {
-        account_id   = "svc-deploy-{each.name}"
+        account_id   = each.estate_account_id
         display_name = "Account of the delegation {each.name}"
       }
     }
     google_storage_bucket {
       "deploy_{each.name}_state" {
-        name                        = "{customer_shortname}-deploy-{each.name}-state"
+        name                        = "{each.infrastructure_project_id}-state"
         location                    = default_region
         force_destroy               = true
         public_access_prevention    = "enforced"
@@ -159,13 +176,13 @@ google_project {
       "group:{each.estate_account_user_group}" = [
         "roles/viewer",
       ]
-      "serviceAccount:svc-deploy-{each.name}@{customer_shortname}-deploy-{each.name}.iam.gserviceaccount.com" = [
+      "serviceAccount:{each.estate_account_id}@{each.infrastructure_project_id}.iam.gserviceaccount.com" = [
         "roles/serviceusage.serviceUsageConsumer",
       ]
     }
     google_storage_bucket_iam_member {
-      bucket = "{customer_shortname}-deploy-{each.name}-state"
-      "serviceAccount:svc-deploy-{each.name}@{customer_shortname}-deploy-{each.name}.iam.gserviceaccount.com" = [
+      bucket = "{each.infrastructure_project_id}-state"
+      "serviceAccount:{each.estate_account_id}@{each.infrastructure_project_id}.iam.gserviceaccount.com" = [
         "roles/storage.objectAdmin",
       ]
     }
@@ -180,13 +197,13 @@ google_project {
 google_billing_account_iam_member {
   billing_account_id = billing_account_infra
   each delegations by name {
-    "serviceAccount:svc-deploy-{each.name}@{customer_shortname}-deploy-{each.name}.iam.gserviceaccount.com" = each.billing_roles
+    "serviceAccount:{each.estate_account_id}@{each.infrastructure_project_id}.iam.gserviceaccount.com" = each.billing_roles
   }
 }
 
 google_organization_iam_member {
   each delegations by name {
-    "serviceAccount:svc-deploy-{each.name}@{customer_shortname}-deploy-{each.name}.iam.gserviceaccount.com" = delegation_organization_roles
+    "serviceAccount:{each.estate_account_id}@{each.infrastructure_project_id}.iam.gserviceaccount.com" = delegation_organization_roles
   }
 }
 
@@ -194,10 +211,10 @@ google_organization_iam_member {
 
 each delegations by name {
   interface "delegation-{each.name}" {
-    export "infrastructure_project_id" = "{customer_shortname}-deploy-{each.name}" description "The delegation's infrastructure project: the team's plans are billed to it"
-    export "estate_account"            = "svc-deploy-{each.name}@{customer_shortname}-deploy-{each.name}.iam.gserviceaccount.com" description "The service account the workload estates run as"
-    export "estate_account_id"         = "svc-deploy-{each.name}" description "The estate account's id, the part of its address before the `@`: a workload estate's `svc_iac_account`"
-    export "state_bucket"              = "{customer_shortname}-deploy-{each.name}-state" description "The bucket the workload estates keep their states in"
+    export "infrastructure_project_id" = "{each.infrastructure_project_id}" description "The delegation's infrastructure project: the team's plans are billed to it"
+    export "estate_account"            = "{each.estate_account_id}@{each.infrastructure_project_id}.iam.gserviceaccount.com" description "The service account the workload estates run as"
+    export "estate_account_id"         = "{each.estate_account_id}" description "The estate account's id, the part of its address before the `@`: a workload estate's `svc_iac_account`"
+    export "state_bucket"              = "{each.infrastructure_project_id}-state" description "The bucket the workload estates keep their states in"
     export "estate_account_user_group" = "{each.estate_account_user_group}" description "The group whose members may act as the account"
     export "account_group_roles"       = delegation_group_roles description "What that group holds on the account"
     export "billing_account"           = billing_account_infra description "The billing account a new project is linked to, and a budget is created on"

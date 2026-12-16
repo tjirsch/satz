@@ -34,7 +34,8 @@ Every entry of a delegated resource names the delegation whose account works in 
 "<name>"`. One account works in any number of folders and projects, and the folders need
 no common root.
 
-**Every delegation has an infrastructure project of its own**, `acme-deploy-<name>`. The
+**Every delegation has an infrastructure project of its own**, `d<code>-<name>`, its
+`<code>` four random letters and digits `satz add-entry` draws when it adds the entry. The
 account and the state bucket stand in it, never in a project the team fills, and every
 call the workload estate's plans make is billed to it. So an API a call needs is enabled there, and
 the team asks the organization for it: `apis` of the delegation's entry. An API a
@@ -109,14 +110,17 @@ questions, which of the two delegated resources the estate hands out; the second
 default, no — the plan warns and the apply is refused while a question is open.
 `add-entry` adds one entry to
 a list a pack declares: it checks the entry against the declaration and keeps it only
-when the estate transpiles. In `C0example.satz` the five commands leave:
+when the estate transpiles. For a delegation it also draws the infrastructure project's id,
+`d`, four random letters and digits, `-` and the name, and writes it into the entry: the id
+stays the same on every transpile, and an entry written by hand states one. Here the code is
+`a1b2`; yours differs. In `C0example.satz` the five commands leave:
 
 ```
 params {
   use_delegation         = true
   use_delegated_folders  = true
   use_delegated_projects = false
-  delegations            = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
+  delegations            = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
   delegated_folders      = [{ name = "shop" delegation = "shop" display_name = "Shop" }]
 }
 ```
@@ -125,9 +129,9 @@ The apply creates, for the delegation `shop`:
 
 | what | the delegation's |
 |---|---|
-| Google project `acme-deploy-shop` | the delegation's infrastructure project: where its calls are billed and its state lives, under the infrastructure folder |
-| service account `svc-deploy-shop@acme-deploy-shop.iam.gserviceaccount.com` | what its pipelines run as |
-| bucket `acme-deploy-shop-state` | where its states live; the account writes it |
+| Google project `da1b2-shop` | the delegation's infrastructure project: where its calls are billed and its state lives, under the infrastructure folder |
+| service account `svc-estate@da1b2-shop.iam.gserviceaccount.com` | what its pipelines run as |
+| bucket `da1b2-shop-state` | where its states live; the account writes it |
 | folder `Shop` under `Workloads` | where it works: every folder and project it creates stands in it |
 | roles on the folder `Shop`, and on no other | folder and project creation and deletion, the IAM of its projects, their APIs (`delegated_folders_roles`). No access control on a folder, no organization policy, no tag |
 | `roles/billing.user` on the billing account | linking a new project |
@@ -141,7 +145,7 @@ role says so in its entry ([the pack](../presets/README.md#delegationsatz)).
 
 Every transpile of the organization writes the current `interfaces/outgoing/`; the team takes
 `delegation-shop/` — its estate account, and what was delegated to it — and `shop/` — its folder —
-from there. Everything the team does from here runs as `svc-deploy-shop`.
+from there. Everything the team does from here runs as `svc-estate` in `da1b2-shop`.
 
 ## 3. The template
 
@@ -165,9 +169,9 @@ reads them as their value (the example until a reader binds one); the HCL reads 
 
 ```
 params {
-  infra_project_name = "acme-deploy-shop"
-  svc_iac_account    = "svc-deploy-shop"
-  infra_bucket_name  = "acme-deploy-shop-state"
+  infra_project_name = "da1b2-shop"
+  svc_iac_account    = "svc-estate"
+  infra_bucket_name  = "da1b2-shop-state"
   billing_account    = "012345-6789AB-CDEF01"
   deployment_mode    = "cloud"
 }
@@ -176,7 +180,7 @@ params {
 **`params`** are fixed for every instance: the delegation's account from step 2 — the project
 the plan is billed to, the account it runs as, the bucket the state lives in — and the
 billing account. `deployment_mode = "cloud"` makes every provider and the backend
-impersonate `svc-deploy-shop@acme-deploy-shop.iam.gserviceaccount.com`.
+impersonate `svc-estate@da1b2-shop.iam.gserviceaccount.com`.
 
 ```
 use "interfaces/incoming/delegation-shop/delegation-shop/satz/interface.satz"
@@ -293,7 +297,7 @@ it (`roles/resourcemanager.projectCreator` on that folder), links the billing ac
 satz checks no role here: the roles are the organization's to grant, and `satz
 update-prerequisites shop_dev.satz --report-only` lists those the resource types need. A
 template that needs more — a budget needs `billingbudgets.googleapis.com` on
-`acme-deploy-shop` and `roles/billing.costsManager` — finds both in that list, which the team
+`da1b2-shop` and `roles/billing.costsManager` — finds both in that list, which the team
 gives the organization's team; the delegation's account can grant itself nothing above its
 own projects, and what it lacks at the apply is Google's refusal. A
 second project is a second thin estate — `shop-test/satz/shop_test.satz` with
@@ -380,15 +384,15 @@ params {
   use_delegated_projects    = true
   delegated_projects_folder = "google_folder.workload_folder.name"
   delegations               = [
-    { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" },
-    { name = "payments" estate_account_user_group = "payments-owners@example.com" },
+    { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" },
+    { name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" },
   ]
   delegated_projects        = [{ name = "payments" delegation = "payments" }]
 }
 ```
 
-The apply creates the delegation's infrastructure project `acme-deploy-payments` with the
-account `svc-deploy-payments` and the state bucket `acme-deploy-payments-state`, and the
+The apply creates the delegation's infrastructure project `da1b2-payments` with the
+account `svc-estate` in `da1b2-payments` and the state bucket `da1b2-payments-state`, and the
 Google project `acme-payments-001` under `Workloads`. The project holds no account and no
 bucket. The account holds the project's access control and its services on that project
 and nowhere else; the members of `payments-owners@example.com` read the infrastructure
@@ -405,8 +409,8 @@ satz init --from <the organization>/interfaces/outgoing/delegation-payments <the
 ```
 
 `init --from` copies both folders into `interfaces/incoming/` and writes `config.toml` and
-`satz/payments.satz`: an estate that runs as `svc-deploy-payments`, bills its calls to
-`acme-deploy-payments`, keeps its state under `payments/state` in the delegation's bucket
+`satz/payments.satz`: an estate that runs as `svc-estate` in `da1b2-payments`, bills its calls to
+`da1b2-payments`, keeps its state under `payments/state` in the delegation's bucket
 and reads the organization through the two interface files. Its resources name the
 project as `project = "${{interface.payments.project_id}}"`.
 
@@ -441,9 +445,9 @@ satz add-entry C0example.satz delegated_projects name=data-mart delegation=data
 ```
 params {
   delegations        = [
-    { name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" },
-    { name = "payments" estate_account_user_group = "payments-owners@example.com" },
-    { name = "data" estate_account_user_group = "data-owners@example.com" },
+    { name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" },
+    { name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" },
+    { name = "data" infrastructure_project_id = "da1b2-data" estate_account_user_group = "data-owners@example.com" },
   ]
   delegated_projects = [
     { name = "payments" delegation = "payments" },
@@ -453,7 +457,7 @@ params {
 }
 ```
 
-On each project, `svc-deploy-data` gets the same two roles. The entry names the account by
+On each project, `svc-estate` in `da1b2-data` gets the same two roles. The entry names the account by
 its delegation, and one that names a delegation nobody declared is refused by the transpile,
 which lists the accounts that exist. An account that works in projects only is a
 `delegations` entry without a folder.
@@ -487,7 +491,7 @@ google_project_service "mart_bigquery" {
 }
 ```
 
-It runs as `svc-deploy-data` and keeps its state under `data/state` in the delegation's
+It runs as `svc-estate` in `da1b2-data` and keeps its state under `data/state` in the delegation's
 bucket. In `main.tf` the two projects are `local.interface.data_lake__project_id` and
 `local.interface.data_mart__project_id`. `${{interface.project_id}}` is refused in this
 estate: both folders carry a `project_id` and the two differ, and the message names the

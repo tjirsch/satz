@@ -1854,9 +1854,11 @@ impl SatzMcp {
                        delegation, a delegated folder or project, a subnet, a budget. The entry is checked \
                        against the declaration — every field declared, each value matching its pattern, the \
                        key not yet in the list — and written into the estate's params; the edited estate is \
-                       transpiled and restored when it does not transpile. A named use's list is named as the \
+                       transpiled and restored when it does not transpile. A field the declaration generates \
+                       and the call leaves out is drawn from its template: a delegation's \
+                       `infrastructure_project_id`. A named use's list is named as the \
                        estate binds it, `<name>.<list>`. The lists an estate declares, with \
-                       their fields, patterns and defaults, are in `satz interfaces`. Needs 'write'.",
+                       their fields, patterns, defaults and generated fields, are in `satz interfaces`. Needs 'write'.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
     async fn add_entry(

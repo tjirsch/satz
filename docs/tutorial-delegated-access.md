@@ -27,14 +27,14 @@ workload `catalog`, used once under the name `books`.
 |---|---|---|
 | belongs to | the organization's team | the workload's team |
 | stands in | the organization's repository | the workload repository |
-| runs as | the organization's estate account, `svc-iac-001` | the delegation's estate account, `svc-deploy-books` |
-| keeps its state in | the organization's state bucket | the delegation's state bucket, `acme-deploy-books-state`, under `books/state` |
+| runs as | the organization's estate account, `svc-iac-001` | the delegation's estate account, `svc-estate` in `da1b2-books` |
+| keeps its state in | the organization's state bucket | the delegation's state bucket, `da1b2-books-state`, under `books/state` |
 | uses | the presets, and the **delegation pack** `catalog-delegation.satz` | the **workload pack** `catalog-workload.satz` |
 
 **The delegation** is what joins them. It is one entry of the list param `delegations` of
 [`presets/delegation.satz`](../presets/README.md#delegationsatz), in the organization's
-estate, and creates the delegation's infrastructure project `acme-deploy-books`, in it the
-estate account `svc-deploy-books` and the state bucket `acme-deploy-books-state`, and the
+estate, and creates the delegation's infrastructure project `da1b2-books`, in it the
+estate account `svc-estate` in `da1b2-books` and the state bucket `da1b2-books-state`, and the
 estate account user group, in the customer's directory, with its right to act as the estate
 account. Its interface folder `delegation-books` carries all four to the workload's team.
 
@@ -44,7 +44,7 @@ account user group — is created by `presets/delegation.satz`. What one workloa
 resources it is given and the estate account's roles on them — is in the workload's delegation
 pack, which the organization's team reviews. The organization's team applies the
 organization's estate as the organization's estate account, `svc-iac-001`, and is not in the
-delegation's group; it never acts as `svc-deploy-books`.
+delegation's group; it never acts as `svc-estate` in `da1b2-books`.
 
 **The pack pair** is the workload's, written by the workload's team and named after the
 workload:
@@ -84,16 +84,18 @@ library's packs (section 8) has no use, and its entries carry the name instead.
 | what | its name | who writes it |
 |---|---|---|
 | the delegation, an entry of `delegations` | `books` | the organization's estate |
-| its infrastructure project, estate account and state bucket | `acme-deploy-books`, `svc-deploy-books`, `acme-deploy-books-state` | `presets/delegation.satz`, from the name |
+| its infrastructure project, estate account and state bucket | `da1b2-books`, `svc-estate`, `da1b2-books-state` | `presets/delegation.satz`: the project id as the entry states it, drawn by `satz add-entry` |
 | its interface folders | `delegation-books`, and `books-<interface>` for a named use, or `books` for an entry of `delegated_projects` or `delegated_folders` named like the delegation | the organization's transpile |
 | the organization's own delegation file, for a workload delegated with the library's packs (section 8) | `satz/delegations/<name>.satz`, `pack <name>` | the organization's team |
 | the workload repository | `acme-books`: the customer short name, then the workload's name | the workload's team |
 | the workload estate | `satz/books.satz`, `estate books`, its state under `books/state` | `satz init --from` |
 
-**The name is short.** Google takes a project id and a service account id of at most 30
-characters each, so `<customer_shortname>-deploy-<name>` leaves the name 22 characters less
-the short name — 18 for `acme` — and `svc-deploy-<name>` leaves it 19. Google refuses a
-longer one at the apply. A pack id and an estate name write a `-` of the name as `_`:
+**The name is short.** Google takes a project id of at most 30 characters, and the
+delegation's infrastructure project is `d`, a code of four random letters and digits, `-` and
+the name — `da1b2-books` — so a name is at most 24 characters; the `delegations` list refuses a
+longer one. `satz add-entry` draws the code and writes the id into the entry, where it stays:
+a project id is unique across all of Google Cloud and fixed once the project exists. The
+account is `svc-estate` in every delegation's project. A pack id and an estate name write a `-` of the name as `_`:
 `satz/delegations/ai-chat.satz` is `pack ai_chat`, the estate `ai_chat`.
 
 **The two repositories stand side by side**, each named after what it holds — the
@@ -169,14 +171,17 @@ estate account — `google_service_account.deploy_<name>`, written by
 //
 //   use "packs/catalog-delegation.satz" named <name>
 //
-// One named use is one catalog; the estate binds `<name>.catalog_name` and
-// `<name>.catalog_estate_account_user_group`.
+// One named use is one catalog; the estate binds `<name>.catalog_name`,
+// `<name>.catalog_infrastructure_project_id` and `<name>.catalog_estate_account_user_group`.
 
 pack catalog_delegation version "1.0" multiple
 
 params {
   // The catalog's name: its project is `{customer_shortname}-<name>-001`, its delegation `<name>`.
   catalog_name                      = none
+  // The id of the delegation's infrastructure project: `d`, four random letters and
+  // digits, `-` and the name, chosen once.
+  catalog_infrastructure_project_id = none
   // The group whose members may act as the delegation's estate account, which the
   // delegation creates.
   catalog_estate_account_user_group = none
@@ -185,6 +190,7 @@ params {
   contributes_delegations = [
     {
       name                      = catalog_name
+      infrastructure_project_id = catalog_infrastructure_project_id
       estate_account_user_group = catalog_estate_account_user_group
       apis = [
         "cloudbilling.googleapis.com",
@@ -202,6 +208,13 @@ params {
 question catalog_name {
   prompt   = "The catalog's name: lowercase letters and digits; its project is <customer_shortname>-<name>-001"
   why      = "The project's id is fixed at creation: another name is another project."
+  reversal = recreate
+  blast    = high
+}
+
+question catalog_infrastructure_project_id {
+  prompt   = "The id of the delegation's infrastructure project: d, four random lowercase letters and digits, -, the catalog's name (da1b2-books)"
+  why      = "A project id is unique across all of Google Cloud and fixed at creation: the random part keeps it unique, and another id is another project."
   reversal = recreate
   blast    = high
 }
@@ -340,13 +353,13 @@ satz update-prerequisites books.satz --report-only
 ```
 
 ```
-estate account: svc-deploy-books@acme-deploy-books.iam.gserviceaccount.com
+estate account: svc-estate@da1b2-books.iam.gserviceaccount.com
 a workload estate: its account's roles are the organization's to grant, through the delegation pack that created what this estate builds in, and are not checked here
 needed roles, for the organization's team:
   roles/pubsub.editor on the project — for google_pubsub_topic
   roles/serviceusage.serviceUsageAdmin on the project — for google_project_service
   roles/storage.admin on the project — for google_storage_bucket
-needed APIs on acme-deploy-books, for the organization's team — its estate enables them there:
+needed APIs on da1b2-books, for the organization's team — its estate enables them there:
   pubsub.googleapis.com — for google_pubsub_topic
   serviceusage.googleapis.com — for google_project_service
   storage.googleapis.com — for google_storage_bucket
@@ -464,6 +477,7 @@ params {
   // …
   use_delegation                          = true
   books.catalog_name                      = "books"
+  books.catalog_infrastructure_project_id = "da1b2-books"
   books.catalog_estate_account_user_group = "catalog-books-admins@example.com"
 }
 
@@ -503,11 +517,11 @@ For the use `books` the plan adds:
 | in the plan | what it is |
 |---|---|
 | `google_project.books__catalog`, the project `acme-books-001`, and its three services | the project the catalog is built in; every address of the use carries its name, `books__` |
-| three `google_project_iam_member` grants on `acme-books-001` for `svc-deploy-books` | the roles from section 2, on that project only |
-| the project `acme-deploy-books`, the service account `svc-deploy-books`, the bucket `acme-deploy-books-state`, the delegation's seven APIs | the delegation `books`, which the pack's `contributes_delegations` added |
-| a grant of `roles/serviceusage.serviceUsageConsumer` for `svc-deploy-books` on `acme-deploy-books` | the workload estate bills every call to its infrastructure project, and Google checks that the account may use that project's services before any call |
+| three `google_project_iam_member` grants on `acme-books-001` for `svc-estate` in `da1b2-books` | the roles from section 2, on that project only |
+| the project `da1b2-books`, the service account `svc-estate` in `da1b2-books`, the bucket `da1b2-books-state`, the delegation's seven APIs | the delegation `books`, which the pack's `contributes_delegations` added |
+| a grant of `roles/serviceusage.serviceUsageConsumer` for `svc-estate` on `da1b2-books` | the workload estate bills every call to its infrastructure project, and Google checks that the account may use that project's services before any call |
 | the group `catalog-books-admins@example.com`, `google_cloud_identity_group.deploy_books_users` | the estate account user group, created empty in the customer's directory |
-| grants for `catalog-books-admins@example.com` on the estate account and on `acme-deploy-books` | its members may act as the estate account, and read its infrastructure project; each waits for the group |
+| grants for `catalog-books-admins@example.com` on the estate account and on `da1b2-books` | its members may act as the estate account, and read its infrastructure project; each waits for the group |
 | one grant on the billing account, one on the organization (`roles/browser`) | linking a project, and looking a folder up by its name |
 
 Creating the group needs the Groups Admin role in the Google admin console for the
@@ -631,9 +645,9 @@ use "packs/catalog-workload.satz"
 ```
 
 With `deployment_mode = "cloud"` every provider and the state backend act as
-`svc-deploy-books@acme-deploy-books.iam.gserviceaccount.com`, the state is kept in
-`acme-deploy-books-state` under `books/state`, and every call is billed to
-`acme-deploy-books`.
+`svc-estate@da1b2-books.iam.gserviceaccount.com`, the state is kept in
+`da1b2-books-state` under `books/state`, and every call is billed to
+`da1b2-books`.
 
 **The workload pack** is the repository's own, in `packs/`. A workload pack another team
 wrote is fetched the same way the organization fetched the delegation pack: `satz
@@ -741,7 +755,7 @@ satz add-entry C0example.satz delegated_projects name=payments delegation=paymen
 
 ```
 params {
-  delegations        = [{ name = "payments" estate_account_user_group = "payments-owners@example.com" }]
+  delegations        = [{ name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" }]
   delegated_projects = [{ name = "payments" delegation = "payments" }]
 }
 ```
@@ -785,7 +799,7 @@ params {
   chat_folder_name = "Chat"
 
   contributes_delegations = [
-    { name = "chat" estate_account_user_group = chat_admin_group create_group = false },
+    { name = "chat" infrastructure_project_id = "da1b2-chat" estate_account_user_group = chat_admin_group create_group = false },
   ]
   contributes_delegated_folders = [
     { name = "chat" delegation = "chat" display_name = chat_folder_name },
@@ -836,7 +850,7 @@ organization's decision.
 pack payments_request version "1.0"
 
 params {
-  contributes_delegations        = [{ name = "payments" estate_account_user_group = "payments-owners@example.com" }]
+  contributes_delegations        = [{ name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" }]
   contributes_delegated_projects = [{ name = "payments" delegation = "payments" }]
 }
 ```

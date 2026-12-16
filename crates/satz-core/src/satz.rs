@@ -461,8 +461,48 @@ pub struct RequestDecl {
     /// A default may read another field of the same entry, `each.<field>`
     /// (`default_reads_field`).
     pub defaults: Vec<(String, Value, usize)>,
+    /// per field, the template the entry writer (`satz add-entry`) fills the field from when
+    /// it is not given, as written: `"d{random4}-{each.name}"`. A transpile never generates —
+    /// an entry without a generated field is refused. The template reads `each.<field>`, a
+    /// field the entry carries as written, and `random<N>`, N characters of `a`–`z` and `0`–`9`.
+    pub generated: Vec<(String, String)>,
     pub description: Option<String>,
     pub line: usize,
+}
+
+/// What a `generated` template of `entries` reads: a field of the same entry, or random characters.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GeneratedPart {
+    Lit(String),
+    /// `{each.<field>}`
+    Field(String),
+    /// `{random<N>}`: N characters of `a`–`z` and `0`–`9`
+    Random(usize),
+}
+
+/// A `generated` template read into its parts; the parser has refused every other form.
+pub fn generated_parts(template: &str) -> Result<Vec<GeneratedPart>, String> {
+    let mut out = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        if open > 0 {
+            out.push(GeneratedPart::Lit(rest[..open].to_string()));
+        }
+        let close = rest[open..].find('}').map(|c| open + c).ok_or_else(|| format!("`{}`: a `{{` without its `}}`", template))?;
+        let name = &rest[open + 1..close];
+        if let Some(f) = name.strip_prefix("each.") {
+            out.push(GeneratedPart::Field(f.to_string()));
+        } else if let Some(n) = name.strip_prefix("random").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=16).contains(n)) {
+            out.push(GeneratedPart::Random(n));
+        } else {
+            return Err(format!("`{}`: `{{{}}}` is neither `{{each.<field>}}` nor `{{random<N>}}` with N from 1 to 16", template, name));
+        }
+        rest = &rest[close + 1..];
+    }
+    if !rest.is_empty() {
+        out.push(GeneratedPart::Lit(rest.to_string()));
+    }
+    Ok(out)
 }
 
 /// The field an `entries` default reads, `display_name = each.name`: the entry's own value
@@ -2109,6 +2149,7 @@ impl P {
         let (mut key, mut fields, mut description) = (None, None, None);
         let mut patterns: Vec<(String, String)> = Vec::new();
         let mut defaults: Vec<(String, Value, usize)> = Vec::new();
+        let mut generated: Vec<(String, String, usize)> = Vec::new();
         for e in body {
             match e {
                 Entry::Attr { key: Key::Ident(k), value: Value::Str(parts), line: l } if k == "key" => {
@@ -2157,11 +2198,25 @@ impl P {
                         }
                     }
                 }
+                Entry::Attr { key: Key::Ident(k), value: Value::Obj(entries), line: l } if k == "generated" => {
+                    for g in entries {
+                        match g {
+                            Entry::Attr { key: Key::Ident(f), value: Value::Str(parts), line: gl } => {
+                                if generated.iter().any(|(h, _, _)| *h == f) {
+                                    return err(gl, format!("entries {}: `{}` is generated twice", param, f));
+                                }
+                                let text: String = parts.iter().map(|p| match p { StrPart::Lit(l) => l.clone(), StrPart::Param(n) => format!("{{{}}}", n) }).collect();
+                                generated.push((f, text, gl));
+                            }
+                            other => return err(l, format!("entries {}: generated maps a field to the template the entry writer fills it from, `<field> = \"…{{each.<field>}}…{{random<N>}}…\"`, found {}", param, other.written())),
+                        }
+                    }
+                }
                 other => {
                     return err(
                         line,
                         format!(
-                            "entries {}: unexpected entry {} — the keys are key = \"<field>\", fields = [\"<field>\", …], patterns = {{ <field> = \"<regex>\" }}, defaults = {{ <field> = <value> }} and description = \"…\"",
+                            "entries {}: unexpected entry {} — the keys are key = \"<field>\", fields = [\"<field>\", …], patterns = {{ <field> = \"<regex>\" }}, defaults = {{ <field> = <value> }}, generated = {{ <field> = \"<template>\" }} and description = \"…\"",
                             param, other.written()
                         ),
                     )
@@ -2197,7 +2252,32 @@ impl P {
                 return err(*dl, format!("entries {}: the default of `{}` reads `{}`, which takes a default itself — a default reads a field the entry carries as written", param, f, read));
             }
         }
-        Ok(RequestDecl { param, key, fields, patterns, defaults, description, line })
+        for (f, template, gl) in &generated {
+            if !fields.contains(f) {
+                return err(*gl, format!("entries {}: generated `{}` is no field — the fields: {}", param, f, fields.join(", ")));
+            }
+            if *f == key {
+                return err(*gl, format!("entries {}: the key `{}` is not generated — it names the entry, so the writer is given it", param, key));
+            }
+            if defaults.iter().any(|(d, _, _)| d == f) {
+                return err(*gl, format!("entries {}: `{}` takes a default and is generated — a field is one or the other", param, f));
+            }
+            let parts = generated_parts(template).map_err(|m| SatzError { line: *gl, msg: format!("entries {}: generated `{}`: {}", param, f, m) })?;
+            if !parts.iter().any(|p| matches!(p, GeneratedPart::Random(_))) {
+                return err(*gl, format!("entries {}: generated `{}` draws nothing — a template that reads fields alone is a default, `{} = each.<field>`", param, f, f));
+            }
+            for p in &parts {
+                let GeneratedPart::Field(read) = p else { continue };
+                if !fields.contains(read) || read == f {
+                    return err(*gl, format!("entries {}: generated `{}` reads `each.{}`, which is no other field — the fields: {}", param, f, read, fields.join(", ")));
+                }
+                if defaults.iter().any(|(d, _, _)| d == read) || generated.iter().any(|(g, _, _)| g == read) {
+                    return err(*gl, format!("entries {}: generated `{}` reads `{}`, which takes a default or is generated itself — a template reads a field the entry carries as written", param, f, read));
+                }
+            }
+        }
+        let generated = generated.into_iter().map(|(f, t, _)| (f, t)).collect();
+        Ok(RequestDecl { param, key, fields, patterns, defaults, generated, description, line })
     }
 
     fn offers_stmt(&mut self, line: usize) -> Result<OffersDecl, SatzError> {
@@ -4004,6 +4084,10 @@ pub fn canonical_parts(file: &File) -> Canonical {
                 r.defaults.iter().map(|(f, v, _)| format!("{}={}", f, canon_value(v))).collect::<Vec<_>>().join(",")
             ));
         }
+        // what the entry writer generates changes the entries a pack's list is given
+        if !r.generated.is_empty() {
+            body.push_str(&format!("request-generated({}|[{}])\n", r.param, r.generated.iter().map(|(f, t)| format!("{}={}", f, t)).collect::<Vec<_>>().join(",")));
+        }
     }
     for h in &file.hcl_blocks {
         body.push_str(&format!("hcl({}){{{}}}\n", h.trust.as_deref().unwrap_or(""), h.body.trim()));
@@ -5223,6 +5307,32 @@ mod review_2026_08_29_tests {
     }
 
     #[test]
+    fn entries_generated_reads_fields_and_random_characters_and_nothing_else() {
+        let head = "pack p\nparams {\n  xs = []\n}\nentries xs {\n  key      = \"name\"\n  fields   = [\"name\", \"id\", \"tier\"]\n";
+        let f = parse(&format!("{}  generated = {{ id = \"d{{random4}}-{{each.name}}\" }}\n}}\n", head)).unwrap();
+        assert_eq!(f.requests[0].generated, [("id".to_string(), "d{random4}-{each.name}".to_string())]);
+        assert_eq!(
+            generated_parts("d{random4}-{each.name}").unwrap(),
+            [GeneratedPart::Lit("d".into()), GeneratedPart::Random(4), GeneratedPart::Lit("-".into()), GeneratedPart::Field("name".into())]
+        );
+        let generated = canonical_parts(&f);
+        assert!(generated.body.contains("request-generated(xs|[id=d{random4}-{each.name}])"), "{}", generated.body);
+        for (body, msg) in [
+            ("  generated = { size = \"{random4}\" }\n", "generated `size` is no field"),
+            ("  generated = { name = \"{random4}\" }\n", "the key `name` is not generated"),
+            ("  generated = { id = \"{each.name}\" }\n", "draws nothing"),
+            ("  generated = { id = \"{random0}\" }\n", "N from 1 to 16"),
+            ("  generated = { id = \"{customer}\" }\n", "neither `{each.<field>}` nor `{random<N>}`"),
+            ("  generated = { id = \"{random4}-{each.size}\" }\n", "reads `each.size`, which is no other field"),
+            ("  generated = { id = \"{random4}-{each.tier}\" }\n  defaults = { tier = \"a\" }\n", "takes a default or is generated itself"),
+            ("  generated = { id = \"{random4}\" }\n  defaults = { id = \"a\" }\n", "takes a default and is generated"),
+        ] {
+            let e = parse(&format!("{}{}}}\n", head, body)).unwrap_err();
+            assert!(e.msg.contains(msg), "{} — {}", msg, e.msg);
+        }
+    }
+
+    #[test]
     fn entries_defaults_parse_and_name_a_field_that_is_not_the_key() {
         let f = parse("pack p\nparams {\n  xs = []\n}\nentries xs {\n  key      = \"name\"\n  fields   = [\"name\", \"apis\"]\n  defaults = { apis = [\"a\"] }\n}\n").unwrap();
         assert_eq!(f.requests[0].defaults.len(), 1);
@@ -5332,7 +5442,7 @@ mod review_2026_08_29_tests {
         let f = parse("pack p version \"1.0\"\nparams { subnets = [] }\nentries subnets {\n  key         = \"name\"\n  fields      = [\"name\", \"cidr\"]\n  description = \"A subnet\"\n}\n").unwrap();
         assert_eq!(
             f.requests,
-            [RequestDecl { param: "subnets".into(), key: "name".into(), fields: vec!["name".into(), "cidr".into()], patterns: vec![], defaults: vec![], description: Some("A subnet".into()), line: 3 }]
+            [RequestDecl { param: "subnets".into(), key: "name".into(), fields: vec!["name".into(), "cidr".into()], patterns: vec![], defaults: vec![], generated: vec![], description: Some("A subnet".into()), line: 3 }]
         );
         let refused = |src: &str, needle: &str| {
             let e = parse(src).unwrap_err();

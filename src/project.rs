@@ -284,7 +284,7 @@ pub(crate) mod tests {
         (out, i)
     }
 
-    const DELEGATIONS: &str = "{ name = \"payments\" estate_account_user_group = \"payments-owners@example.com\" }, { name = \"data\" estate_account_user_group = \"lake-owners@example.com\" }";
+    const DELEGATIONS: &str = "{ name = \"payments\" infrastructure_project_id = \"da1b2-payments\" estate_account_user_group = \"payments-owners@example.com\" }, { name = \"data\" infrastructure_project_id = \"da1b2-data\" estate_account_user_group = \"lake-owners@example.com\" }";
     const PROJECTS: &str = "{ name = \"payments\" delegation = \"payments\" }, { name = \"data-lake\" delegation = \"data\" }, { name = \"data-mart\" delegation = \"data\" }";
 
     /// An estate account user group that is no address, and a name that is no interface name, are
@@ -294,9 +294,9 @@ pub(crate) mod tests {
         let reg = crate::corpus::registry();
         let resolver = crate::EstateResolver { registry: &reg };
         for (entry, says) in [
-            ("{ name = \"payments\" estate_account_user_group = \"payments-owners\" }", "entry `payments` has `estate_account_user_group` = \"payments-owners\""),
-            ("{ name = \"payments\" estate_account_user_group = \"group:payments-owners@example.com\" }", "entry `payments` has `estate_account_user_group` = \"group:payments-owners@example.com\""),
-            ("{ name = \"payments\" estate_account_user_group = \"payments-owners@example.com \" }", "entry `payments` has `estate_account_user_group`"),
+            ("{ name = \"payments\" infrastructure_project_id = \"da1b2-payments\" estate_account_user_group = \"payments-owners\" }", "entry `payments` has `estate_account_user_group` = \"payments-owners\""),
+            ("{ name = \"payments\" infrastructure_project_id = \"da1b2-payments\" estate_account_user_group = \"group:payments-owners@example.com\" }", "entry `payments` has `estate_account_user_group` = \"group:payments-owners@example.com\""),
+            ("{ name = \"payments\" infrastructure_project_id = \"da1b2-payments\" estate_account_user_group = \"payments-owners@example.com \" }", "entry `payments` has `estate_account_user_group`"),
             ("{ name = \"Payments\" estate_account_user_group = \"payments-owners@example.com\" }", "entry `Payments`"),
         ] {
             let src = central(&format!("bad-{}", says.len()), entry, "", "");
@@ -314,7 +314,7 @@ pub(crate) mod tests {
         let reg = crate::corpus::registry();
         let resolver = crate::EstateResolver { registry: &reg };
         let question = "\nquestion acme_admin_group {\n  prompt   = \"The address of the group that administers the shop delegation\"\n  reversal = edit\n  blast    = none\n}\n";
-        let src = central("open-group", "{ name = \"shop\" estate_account_user_group = acme_admin_group }", "", "  acme_admin_group = none\n") + question;
+        let src = central("open-group", "{ name = \"shop\" infrastructure_project_id = \"da1b2-shop\" estate_account_user_group = acme_admin_group }", "", "  acme_admin_group = none\n") + question;
         let e = satz_core::pipeline::compile_estate("e.satz", &src, &resolver, &presets).err().expect("the question is open");
         assert_eq!((e.file.as_str(), e.unanswered.len()), ("e.satz", 1), "{:?}", e);
         assert!(e.msg.starts_with("question `acme_admin_group` is not answered: \"The address of the group that administers the shop delegation\""), "{}", e.msg);
@@ -361,14 +361,14 @@ pub(crate) mod tests {
             assert_eq!(i.module_outputs("payments").into_iter().find(|o| o.name == "project_id").unwrap().attach, ["google_project_iam_member"]);
             assert_eq!(
                 i.module_outputs("delegation-data").into_iter().find(|o| o.name == "estate_account").unwrap().static_text().as_deref(),
-                Some("svc-deploy-data@acme-deploy-data.iam.gserviceaccount.com")
+                Some("svc-estate@da1b2-data.iam.gserviceaccount.com")
             );
             // the folder's README lists, for the workload's team, each export with its value
             let readme = i.readme("delegation-data", "0.0.0", "satz/e.satz", None);
             for want in [
-                "| `estate_account_id` | `svc-deploy-data` |",
-                "| `infrastructure_project_id` | `acme-deploy-data` |",
-                "| `state_bucket` | `acme-deploy-data-state` |",
+                "| `estate_account_id` | `svc-estate` |",
+                "| `infrastructure_project_id` | `da1b2-data` |",
+                "| `state_bucket` | `da1b2-data-state` |",
             ] {
                 assert!(readme.contains(want), "{} — {}", want, readme);
             }
@@ -379,7 +379,7 @@ pub(crate) mod tests {
                 .filter(|r| r.tf_type == "google_project_iam_member" && r.attrs.get("role").map(String::as_str) == Some("roles/resourcemanager.projectIamAdmin"))
                 .count();
             assert_eq!(grants, 3, "one grant per delegated project");
-            assert!(manifest.resources.values().any(|r| r.tf_type == "google_storage_bucket_iam_member" && r.attrs.get("bucket").map(String::as_str) == Some("acme-deploy-payments-state")));
+            assert!(manifest.resources.values().any(|r| r.tf_type == "google_storage_bucket_iam_member" && r.attrs.get("bucket").map(String::as_str) == Some("da1b2-payments-state")));
             assert!(manifest.resources.values().any(|r| r.tf_type == "google_service_account_iam_member" && r.attrs.get("member").map(String::as_str) == Some("group:lake-owners@example.com")));
         }
         // no entry, no project and no interface
@@ -415,7 +415,7 @@ pub(crate) mod tests {
     /// group the estate does not declare. The interface publishes the address either way.
     #[test]
     fn a_delegation_creates_its_group_unless_the_entry_leaves_it_to_the_directory() {
-        let delegations = "{ name = \"payments\" estate_account_user_group = \"payments-owners@example.com\" }, { name = \"data\" estate_account_user_group = \"lake-owners@example.com\" create_group = false }";
+        let delegations = "{ name = \"payments\" infrastructure_project_id = \"da1b2-payments\" estate_account_user_group = \"payments-owners@example.com\" }, { name = \"data\" infrastructure_project_id = \"da1b2-data\" estate_account_user_group = \"lake-owners@example.com\" create_group = false }";
         let (out, i) = emitted(&central("directory-group", delegations, "", ""), &presets);
         let groups: Vec<String> = out.manifest.of_type("google_cloud_identity_group").map(|r| r.address()).collect();
         assert!(groups.contains(&"google_cloud_identity_group.deploy_payments_users".to_string()), "{:?}", groups);
@@ -456,7 +456,7 @@ pub(crate) mod tests {
         let reg = crate::corpus::registry();
         let resolver = crate::EstateResolver { registry: &reg };
         // the estate's own estate account user group, `svc-iac-users@example.com`, named again
-        let twice = |create: &str| central(&format!("twice{}", create.len()), &format!("{{ name = \"shop\" estate_account_user_group = \"svc-iac-users@example.com\"{} }}", create), "", "");
+        let twice = |create: &str| central(&format!("twice{}", create.len()), &format!("{{ name = \"shop\" infrastructure_project_id = \"da1b2-shop\" estate_account_user_group = \"svc-iac-users@example.com\"{} }}", create), "", "");
         let src = twice("");
         let fe = satz_core::pipeline::compile_estate("e.satz", &src, &resolver, &presets).unwrap();
         let folded = satz_core::pipeline::fold_fragments(&resolver, &fe.fragments);
@@ -488,9 +488,9 @@ pub(crate) mod tests {
             let (needs, _) = crate::prerequisites::needs_of(&manifest, false);
             needs.iter().any(|n| n.roles.iter().any(|r| r.starts_with("Groups Admin")))
         };
-        assert!(groups_admin(&without_own_group("{ name = \"shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" }", "ga-created")));
+        assert!(groups_admin(&without_own_group("{ name = \"shop\" infrastructure_project_id = \"da1b2-shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" }", "ga-created")));
         assert!(!groups_admin(&without_own_group(
-            "{ name = \"shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" create_group = false }",
+            "{ name = \"shop\" infrastructure_project_id = \"da1b2-shop\" estate_account_user_group = \"gcp-shop-admins@example.com\" create_group = false }",
             "ga-directory"
         )));
     }
@@ -550,7 +550,7 @@ pub(crate) mod tests {
             .lines()
             .map(|l| match l.split_whitespace().next() {
                 Some("infra_project_name") => "  infra_project_name = \"${{interface.delegation-data.infrastructure_project_id}}\"".to_string(),
-                Some("svc_iac_account") => "  svc_iac_account    = \"svc-deploy-data\"".to_string(),
+                Some("svc_iac_account") => "  svc_iac_account    = \"svc-estate\"".to_string(),
                 _ => l.to_string(),
             })
             .collect::<Vec<_>>()
@@ -563,14 +563,14 @@ pub(crate) mod tests {
         assert!(unresolved.is_empty(), "a message names the read, not its value: {:?}", unresolved);
         let providers = t.providers_tf.expect("providers.tf");
         assert!(!providers.contains("interface.delegation"), "{}", providers);
-        assert!(providers.contains("impersonate_service_account = \"svc-deploy-data@acme-deploy-data.iam.gserviceaccount.com\""), "{}", providers);
+        assert!(providers.contains("impersonate_service_account = \"svc-estate@da1b2-data.iam.gserviceaccount.com\""), "{}", providers);
         assert!(providers.contains("billing_project = local.interface_static.delegation_data__infrastructure_project_id"), "{}", providers);
 
         // the identity every live call binds reads the same params
         let load = |p: &str| [&base, &project].iter().find(|t| t.0 == p).map(|t| t.1.clone()).ok_or_else(|| format!("no {}", p));
         let env = satz_core::pipeline::estate_params("data_lake.satz", &src, &load).unwrap();
         let declared = crate::gcp::identity::EstateDeclaration::from_env("data_lake.satz".into(), &env).unwrap();
-        assert_eq!(declared.impersonation_target(), Some("svc-deploy-data@acme-deploy-data.iam.gserviceaccount.com"));
+        assert_eq!(declared.impersonation_target(), Some("svc-estate@da1b2-data.iam.gserviceaccount.com"));
 
         // a value the organization's estate looks up cannot name the account
         let looked_up = src.replace(
@@ -615,7 +615,7 @@ pub(crate) mod tests {
         let tfvars = crate::emitter::emit_tfvars(&fe.tfvars, &fe.inputs).expect("the params render");
         let variables = crate::emitter::emit_variables(&fe.tfvars, &Default::default(), &fe.inputs);
         assert!(!tfvars.contains("interface."), "no read is written as text:\n{}", tfvars);
-        assert!(tfvars.contains("infra-project-name = \"acme-deploy-data\"\n"), "{}", tfvars);
+        assert!(tfvars.contains("infra-project-name = \"da1b2-data\"\n"), "{}", tfvars);
         assert!(tfvars.contains("lake-project-id = \"acme-data-lake-001\"\n"), "{}", tfvars);
         assert!(variables.contains("variable \"lake-project-id\""), "{}", variables);
         assert!(!tfvars.contains("lake-project-number"), "a looked-up value has no literal:\n{}", tfvars);
@@ -680,7 +680,7 @@ pub(crate) mod tests {
         let errors: Vec<&str> = t.findings.iter().filter(|f| f.severity == crate::findings::Severity::Error).map(|f| f.message.as_str()).collect();
         assert!(errors.is_empty(), "{:?}", errors);
         let providers = t.providers_tf.expect("providers.tf");
-        assert!(providers.contains("impersonate_service_account = \"svc-deploy-data@acme-deploy-data.iam.gserviceaccount.com\""), "{}", providers);
+        assert!(providers.contains("impersonate_service_account = \"svc-estate@da1b2-data.iam.gserviceaccount.com\""), "{}", providers);
 
         // a delegated resource alone carries no account; two delegations are one too many
         let alone = super::estate("data-lake", &[(project.0.clone(), project.2.clone())]).unwrap_err();

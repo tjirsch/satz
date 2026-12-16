@@ -2952,13 +2952,13 @@ copied to `interfaces/incoming/archive/`.)
   providers bill their calls to, in the prerequisite check and in the identity every live
   command binds; with `svc_iac_account = "${{interface.delegation-payments.estate_account_id}}"`
   and `infra_project_name = "${{interface.delegation-payments.infrastructure_project_id}}"`
-  each of these names `svc-deploy-payments@acme-deploy-payments.iam.gserviceaccount.com`. A
+  each of these names `svc-estate@da1b2-payments.iam.gserviceaccount.com`. A
   value the organization's estate looks up is refused in these two params, naming the
   param: the account is named before any lookup is read. A resource that reads such a
   param keeps the read, written as `local.interface.<…>`.
 - **`variables.tf` and `terraform.tfvars` hold a param that reads an interface folder as
   its value.** `infra_project_name = "${{interface.delegation-payments.infrastructure_project_id}}"`
-  is `infra-project-name = "acme-deploy-payments"`, the value `interface.tf` holds. A param
+  is `infra-project-name = "da1b2-payments"`, the value `interface.tf` holds. A param
   that reads a value the organization's estate looks up has no value before the plan and
   no resource reads its variable, so it is in neither file; an input bound to one is
   refused, because the resources read `var.<input>`. A read in a param that does
@@ -3048,13 +3048,20 @@ does not carry it is left without the defaulted field too. The defaults are
 written into the list when the list is read, before anything reads the list, so
 an `each`, the patterns, the interface and `terraform.tfvars` all see the filled entry; a
 workload estate's file is checked as written, its entries filled the same way before they are
-compared with the estate's. A pack declares it
+compared with the estate's. `generated` is optional and maps a field to the template `satz
+add-entry` fills it from when the entry it adds leaves it out: `generated = {
+infrastructure_project_id = "d{random4}-{each.name}" }` reads the entry's `name` and draws four
+characters of `a`–`z` and `0`–`9` (`{random<N>}`, N from 1 to 16). A template reads only
+fields the entry carries as written and draws at least once; a generated field takes no
+default and is never the key. The transpile generates nothing: every entry carries a
+generated field as written, and one without it is refused naming the template, so a value
+drawn once stays the value on every later transpile. A pack declares it
 beside the list; like an export it reaches the estate from a used file after the `use …
 when` guard. An `each` over the list (§6.4) makes each entry a resource, which the
 interface then publishes like any other.
 
 Every transpile holds every entry of the list to its `entries` statement, the estate's own and
-every contributed one: an object, carrying the key, no field `fields` does not name, each
+every contributed one: an object, carrying the key and every generated field, no field `fields` does not name, each
 field a pattern names a string or number its pattern matches whole, no key twice. A value
 the pattern does not match is refused naming the entry, the field, the value and the
 pattern:

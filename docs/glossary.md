@@ -147,7 +147,7 @@ can find it; the patterns are `scripts/check-wording.txt`. Rule 3 is for review.
 These names stay as they are: `satz transpile`, `hcl/`, `hcl_dir`, `satz bootstrap`,
 `--no-impersonate`, `--iac-user`, `satz check-consumer`, `workload_folder`,
 `workload_folder_name`, `infra_folder_name`, the project ids `<shortname>-infra-001` and
-`<shortname>-deploy-<name>`, the account ids `svc-iac-001` and `svc-deploy-<name>`,
+`d<code>-<name>`, the account ids `svc-iac-001` and `svc-estate`,
 `deployment_mode`, the statements `pack` and `locals`, the keyword `none` of a param with no value,
 the keyword `named` of a `use` and the word `multiple` of a pack's header, the prefix `contributes_` of a request file, `satz get-pack`, `satz packs`,
 the export `account_group_roles` of a delegation's interface, and the report fields `packs` and `pack`.

@@ -349,7 +349,7 @@ its delegation, and one account works in any number of delegated resources of ei
 
 | pack | one entry is | the organization creates | the account holds |
 |---|---|---|---|
-| [`delegation`](presets/README.md#delegationsatz) | a delegation: the identity of a team | the infrastructure project `<shortname>-deploy-<name>`, the account `svc-deploy-<name>`, its state bucket `<shortname>-deploy-<name>-state`, the estate account user group at the entry's address, created empty unless the entry says `create_group = false`, and the grant that lets that group act as the account | `roles/billing.user` on the billing account and `roles/browser` on the organization, unless the entry says more |
+| [`delegation`](presets/README.md#delegationsatz) | a delegation: the identity of a team | the infrastructure project `d<code>-<name>` the entry states (`satz add-entry` draws the code), the account `svc-estate`, its state bucket `<project>-state`, the estate account user group at the entry's address, created empty unless the entry says `create_group = false`, and the grant that lets that group act as the account | `roles/billing.user` on the billing account and `roles/browser` on the organization, unless the entry says more |
 | [`delegated-folders`](presets/README.md#delegated-folderssatz) | a folder, for a team that creates and applies its own projects | the folder | project and folder creation, project access and APIs **on its own folders only**; no access control on any folder |
 | [`delegated-projects`](presets/README.md#delegated-projectssatz) | a Google project, for a team that works in a project it is given | the project, with no account, state bucket or group of its own | access and APIs **on that project only** |
 
@@ -367,7 +367,7 @@ the address, and the group exists before the apply.
 params {
   use_delegation        = true
   use_delegated_folders = true
-  delegations           = [{ name = "shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
+  delegations           = [{ name = "shop" infrastructure_project_id = "da1b2-shop" estate_account_user_group = "gcp-shop-admins@example.com" }]
   delegated_folders     = [{ name = "shop-frontend" delegation = "shop" }]
 }
 
@@ -432,7 +432,7 @@ group that may act as it are those of the delegation the entry names, an entry o
 params {
   use_delegation         = true
   use_delegated_projects = true
-  delegations            = [{ name = "payments" estate_account_user_group = "payments-owners@example.com" }]
+  delegations            = [{ name = "payments" infrastructure_project_id = "da1b2-payments" estate_account_user_group = "payments-owners@example.com" }]
   delegated_projects     = [{ name = "payments" delegation = "payments" }]
 }
 
@@ -672,7 +672,7 @@ needed roles, for the organization's team:
   roles/serviceusage.serviceUsageAdmin on the project — for google_project_service
   roles/resourcemanager.projectCreator on the folder — for google_project
   roles/billing.user or roles/billing.admin on the billing account — for google_project
-needed APIs on acme-deploy-shop, for the organization's team — its estate enables them there:
+needed APIs on da1b2-shop, for the organization's team — its estate enables them there:
   cloudresourcemanager.googleapis.com — for google_project
 ```
 
