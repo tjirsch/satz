@@ -13,7 +13,7 @@ satisfies it. Newest first. Each entry says what is refused, how to find it in a
 estate, what to write instead, and whether the plan moves; the error satz prints
 names the file and the line.
 
-### Unreleased
+### v0.133.0
 
 **An entry of `delegations` without `infrastructure_project_id` is refused** (`delegation`
 3.0, ADR 0117). A delegation's infrastructure project id is no longer derived from the
