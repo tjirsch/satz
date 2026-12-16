@@ -6887,7 +6887,7 @@ APPENDIX: How to apply the Apache License to your work.
 
 ```
 
-**Used by:** getrandom 0.3.4, getrandom 0.4.3, rand_chacha 0.3.1
+**Used by:** getrandom 0.3.4, getrandom 0.4.4, rand_chacha 0.3.1
 
 ```text
                               Apache License
